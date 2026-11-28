@@ -143,4 +143,11 @@ export const PLUGIN_EXAMPLES: { id: string; icon: string; title: string; sub: st
     sub: 'Plugin: coin list with prices, 24-hour change, volume and market cap',
     url: 'https://github.com/magnus-redkin/stauri-dapps/releases/download/v0.1.3/market-manifest.json',
   },
+  {
+    id: 'notes',
+    icon: '✎',
+    title: 'Notes',
+    sub: 'Plugin: a notebook written in Nim — list, search and an editor',
+    url: 'https://github.com/magnus-redkin/stauri-dapps/releases/download/notes-v0.1.0/notes-manifest.json',
+  },
 ];
