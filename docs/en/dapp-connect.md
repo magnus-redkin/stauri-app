@@ -1,6 +1,6 @@
 # Connecting a dApp plugin to Stauri
 
-> Draft, 2026-11-28. Nothing is implemented in Stauri yet; the process follows the Android spike and the first plugin — [stauri-market-dapp](https://github.com/magnus-redkin/stauri-dapps).
+> Draft, 2026-11-28. Nothing is implemented in Stauri yet; the process follows the Android spike and the first plugin — [stauri-dapp-market](https://github.com/magnus-redkin/stauri-dapp-market).
 
 Complements `dapp-plugin.md`: that document holds the requirements and the threat model, this one the concrete connection process and the runtime contract. The runtime is chosen — **Extism** (on wasmtime). Sections 3–5 of the older document (a hand-written ABI) are superseded by "The contract" below.
 
@@ -61,7 +61,7 @@ v1 implements and exercises only `http_get_json` (Market); the rest arrives as n
 
 ## 6. Developing a plugin
 
-[stauri-market-dapp](https://github.com/magnus-redkin/stauri-dapps) is the template:
+[stauri-dapp-market](https://github.com/magnus-redkin/stauri-dapp-market) is the template:
 
 ```
 plugin/      Rust + extism-pdk: market_list() -> JSON
@@ -107,7 +107,7 @@ The spike confirmed it: Extism 1.41 runs on `aarch64-linux-android` — the host
 - The dApps section: a "dApp manifest URL" field, install, the installed list with versions, Open and Remove.
 - Install: manifest over HTTPS → SHA-256 check of the module and `ui.tar.gz` → extraction that refuses absolute paths and `..` → atomic write to `dapps/<id>/<version>/` with a `current` pointer.
 - Run: Extism, WASI off, `allowed_hosts` empty, the memory cap from the manifest (256 pages by default), fuel per call, and host functions the manifest asks for: `http_get_json` (limited to the hosts in the `http:<host>` permissions, 60-second cache) and the notes functions `notes_list`, `notes_put`, `notes_remove` (behind `notes` and `notes.write`).
-- Module language is the author's choice. Market is Rust; the Notes plugin in `magnus-redkin/stauri-dapps/notes` is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain.
+- Module language is the author's choice. Market is Rust; the Notes plugin in `magnus-redkin/stauri-dapp-notes` is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain.
 - UI: served by a loopback server on a random port with a per-session token in the path, a network-less CSP; the bridge is `POST api/call` with `{function, input}`.
 - Extism needs rustc 1.96: the project pins it in `rust-toolchain.toml`.
 

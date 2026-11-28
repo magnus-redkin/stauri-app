@@ -1,6 +1,6 @@
 # Подключение dApp-плагина к Stauri
 
-> Черновик, 2026-11-28. Реализации в Stauri ещё нет; процесс описан по итогам спайка на Android и первого плагина — [stauri-market-dapp](https://github.com/magnus-redkin/stauri-dapps).
+> Черновик, 2026-11-28. Реализации в Stauri ещё нет; процесс описан по итогам спайка на Android и первого плагина — [stauri-dapp-market](https://github.com/magnus-redkin/stauri-dapp-market).
 
 Дополняет `dapp-plugin.md`: там — требования и модель угроз, здесь — конкретный процесс подключения и контракт рантайма. Рантайм выбран — **Extism** (поверх wasmtime). Разделы 3–5 старого документа (собственный ABI) заменены разделом «Контракт» ниже.
 
@@ -61,7 +61,7 @@
 
 ## 6. Разработка плагина
 
-Репозиторий [stauri-market-dapp](https://github.com/magnus-redkin/stauri-dapps) — шаблон:
+Репозиторий [stauri-dapp-market](https://github.com/magnus-redkin/stauri-dapp-market) — шаблон:
 
 ```
 plugin/      Rust + extism-pdk: market_list() -> JSON
@@ -107,7 +107,7 @@ scripts/build.sh
 - Раздел dApps: поле «Адрес манифеста dApp», установка, список установленных с версией, «Открыть» и «Удалить».
 - Установка: манифест по HTTPS → проверка SHA-256 модуля и `ui.tar.gz` → распаковка с запретом абсолютных путей и `..` → атомарная запись в `dapps/<id>/<version>/`, указатель `current`.
 - Запуск: Extism, WASI выключен, `allowed_hosts` пуст, лимит памяти из манифеста (по умолчанию 256 страниц), fuel на вызов и хоста-функции, которые запрашивает манифест: `http_get_json` (хосты из прав `http:<host>`, кэш на 60 с) и функции заметок `notes_list`, `notes_put`, `notes_remove` (за правами `notes` и `notes.write`).
-- Язык модуля выбирает автор. Market написан на Rust; плагин Notes в `magnus-redkin/stauri-dapps/notes` — на Nim, собранный в `wasm32` с рукописным шимом ABI Extism: тот же контракт, другой инструментарий.
+- Язык модуля выбирает автор. Market написан на Rust; плагин Notes в `magnus-redkin/stauri-dapp-notes` — на Nim, собранный в `wasm32` с рукописным шимом ABI Extism: тот же контракт, другой инструментарий.
 - UI: отдаётся локальным сервером на 127.0.0.1 со случайным портом и токеном сессии в пути, CSP без сети; мост — `POST api/call` с `{function, input}`.
 - Extism требует rustc 1.96: канал проекта закреплён `rust-toolchain.toml`.
 
