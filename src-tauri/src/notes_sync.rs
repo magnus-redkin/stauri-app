@@ -1,0 +1,273 @@
+//! Notes transport: the personal chat, the pointer and the community channel.
+//!
+//! The integration spikes (`tests/integration/notes_*.sh`) proved this chain on a
+//! live fleet; this module runs it for the application:
+//!
+//! 1. a personal chat whose topic is derived from the profile key — every device
+//!    computes the same id, so nothing is exchanged;
+//! 2. a pointer message `notes-community:0x…` in that chat, published once by the
+//!    first device, read by the rest from the chat history;
+//! 3. the notes records themselves as JSON messages in the community's `general`
+//!    channel, which status-go encrypts and the store nodes keep for a late
+//!    device.
+//!
+//! Pull reads both histories and merges new records into the local log; push
+//! appends one record to the channel. The merge rule lives in [`crate::notes`],
+//! so an idempotent re-delivery of the same record changes nothing.
+
+use crate::core::error::{AppError, AppResult};
+use crate::notes::{NoteRecord, Store};
+use serde_json::{json, Value};
+
+/// Prefix of the pointer message that carries the community id.
+const POINTER_PREFIX: &str = "notes-community:";
+/// How many records to read from the channel in one pull.
+const PAGE: u32 = 200;
+
+/// What one pull did.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct SyncReport {
+    /// Records that were new to the local log.
+    pub added: usize,
+    /// The community the notes live in, once known.
+    pub community: String,
+}
+
+/// The personal topic for a profile key.
+///
+/// # Remarks
+/// The same derivation the spike uses (sha256 of the key) so a device built with
+/// either version finds the same chat. The key is public, so the topic is not a
+/// secret: what protects the notes is the community channel's encryption.
+pub fn topic_for(public_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(public_key.as_bytes());
+    format!("0x{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// The community id carried by a pointer message.
+pub fn pointer_of(text: &str) -> Option<String> {
+    let rest = text.trim().strip_prefix(POINTER_PREFIX)?;
+    let id = rest.split_whitespace().next().unwrap_or_default();
+    let ok = id.starts_with("0x") && id.len() > 2 && id[2..].chars().all(|c| c.is_ascii_hexdigit());
+    ok.then(|| id.to_string())
+}
+
+/// Parses the notes records out of a chat's messages.
+///
+/// # Remarks
+/// Every other message is ignored: the personal chat also carries the pointer,
+/// and a channel may one day carry things this build does not know.
+pub fn records_in(messages: &[Value]) -> Vec<NoteRecord> {
+    messages
+        .iter()
+        .filter_map(|m| m.get("text").and_then(|t| t.as_str()))
+        .filter_map(|text| crate::notes::parse_record(text).ok())
+        .collect()
+}
+
+async fn rpc(method: &str, params: Value) -> AppResult<Value> {
+    crate::core::inprocess::call_rpc(method, params).await
+}
+
+async fn chat_messages(chat_id: &str) -> AppResult<Vec<Value>> {
+    let res = rpc("wakuext_chatMessages", json!([chat_id, "", PAGE])).await?;
+    Ok(res
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .cloned()
+        .unwrap_or_default())
+}
+
+async fn fetch_history(chat_id: &str) {
+    // A failed history request is not fatal: the live stream may still deliver, and
+    // the next pull tries again.
+    if let Err(e) = rpc("wakuext_fetchMessages", json!([{ "id": chat_id }])).await {
+        tracing::warn!(chat = %chat_id, error = %e.message, "notes: history request failed");
+    }
+}
+
+async fn public_key() -> AppResult<String> {
+    let settings = rpc("settings_getSettings", json!([])).await?;
+    settings
+        .get("public-key")
+        .and_then(|k| k.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| AppError::config("notes: the profile has no public key"))
+}
+
+/// Finds the community id in the personal chat, creating the community when the
+/// chat has no pointer yet.
+async fn ensure_community(topic: &str) -> AppResult<String> {
+    rpc("wakuext_createPublicChat", json!([{ "id": topic }])).await?;
+    fetch_history(topic).await;
+    let messages = chat_messages(topic).await?;
+    if let Some(id) = messages
+        .iter()
+        .filter_map(|m| m.get("text").and_then(|t| t.as_str()))
+        .find_map(pointer_of)
+    {
+        return Ok(id);
+    }
+
+    let created = rpc(
+        "wakuext_createCommunity",
+        json!([{
+            "name": "Notes",
+            "description": "Personal notes log",
+            "color": "#4360DF",
+            "emoji": "",
+            "membership": 1,
+            "ensOnly": false,
+            "image": "",
+            "imageAx": 0, "imageAy": 0, "imageBx": 0, "imageBy": 0,
+            "banner": { "imagePath": "", "x": 0, "y": 0, "width": 0, "height": 0 },
+        }]),
+    )
+    .await?;
+    let id = created
+        .get("communities")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("id"))
+        .and_then(|id| id.as_str())
+        .ok_or_else(|| AppError::internal("notes: community was not created"))?
+        .to_string();
+    rpc(
+        "wakuext_sendChatMessage",
+        json!([{
+            "id": "",
+            "chatId": topic,
+            "text": format!("{POINTER_PREFIX}{id}"),
+            "contentType": 1,
+            "communityId": "",
+            "responseTo": "",
+        }]),
+    )
+    .await?;
+    tracing::info!(community = %id, "notes: community created");
+    Ok(id)
+}
+
+/// The community's `general` channel: `<community id><channel uuid>`.
+async fn channel_id(community_id: &str) -> AppResult<String> {
+    let community = rpc(
+        "wakuext_fetchCommunity",
+        json!([{ "communityKey": community_id, "tryDatabase": true, "waitForResponse": true }]),
+    )
+    .await?;
+    let chat = community
+        .get("chats")
+        .and_then(|c| c.as_object())
+        .and_then(|chats| chats.values().next())
+        .and_then(|chat| chat.get("id"))
+        .and_then(|id| id.as_str())
+        .ok_or_else(|| AppError::internal("notes: the community has no channel"))?;
+    Ok(format!("{community_id}{chat}"))
+}
+
+/// Appends one record to the notes channel.
+///
+/// # Errors
+/// `Backend` when the messenger is not running; `Internal` when the chain cannot be
+/// resolved. Failures are the caller's to log: the note is already in the local
+/// log, and the next push or the next device will carry it.
+pub async fn push(record: &NoteRecord) -> AppResult<()> {
+    let key = public_key().await?;
+    let topic = topic_for(&key);
+    let community = ensure_community(&topic).await?;
+    let chat = channel_id(&community).await?;
+    let text = serde_json::to_string(record)
+        .map_err(|e| AppError::internal(format!("notes: record: {e}")))?;
+    rpc(
+        "wakuext_sendChatMessage",
+        json!([{
+            "id": "",
+            "chatId": chat,
+            "text": text,
+            "contentType": 1,
+            "communityId": community,
+            "responseTo": "",
+        }]),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Pulls the channel history and merges new records into the local log.
+///
+/// # Errors
+/// `Backend` when the messenger is not running, `Io` when the log cannot be written.
+pub async fn pull(store: &Store) -> AppResult<SyncReport> {
+    let key = public_key().await?;
+    let topic = topic_for(&key);
+    let community = ensure_community(&topic).await?;
+    let chat = channel_id(&community).await?;
+    fetch_history(&chat).await;
+    let messages = chat_messages(&chat).await?;
+
+    let known: std::collections::HashSet<(String, u64, String)> = store
+        .records()?
+        .into_iter()
+        .map(|r| (r.id, r.lamport, r.device))
+        .collect();
+    let fresh: Vec<NoteRecord> = records_in(&messages)
+        .into_iter()
+        .filter(|r| !known.contains(&(r.id.clone(), r.lamport, r.device.clone())))
+        .collect();
+    let added = fresh.len();
+    if added > 0 {
+        store.append_all(fresh)?;
+    }
+    tracing::info!(added, community = %community, "notes: pulled");
+    Ok(SyncReport { added, community })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_topic_depends_only_on_the_key() {
+        let a = topic_for("0x04abcd");
+        assert_eq!(a, topic_for("0x04abcd"));
+        assert_ne!(a, topic_for("0x04abce"));
+        assert_eq!(a.len(), 66);
+    }
+
+    #[test]
+    fn a_pointer_is_read_and_garbage_is_ignored() {
+        let id = "0x025aa10211bf494d03a7e4fead2feaea3cf3f83955e596e14ab7186d8f4adbe699";
+        assert_eq!(pointer_of(&format!("notes-community:{id}")), Some(id.to_string()));
+        assert_eq!(
+            pointer_of(&format!("notes-community:{id} trailing")),
+            Some(id.to_string())
+        );
+        assert_eq!(pointer_of("notes-community:"), None);
+        assert_eq!(pointer_of("notes-community:0xzz"), None);
+        assert_eq!(pointer_of("hello"), None);
+    }
+
+    #[test]
+    fn only_records_are_taken_from_a_chat() {
+        let messages = vec![
+            json!({"text": "notes-community:0x02aa"}),
+            json!({"text": r#"{"v":1,"op":"add","id":"n1","title":"t","body":"b","lamport":1,"device":"d1","ts":5}"#}),
+            json!({"text": "just a message"}),
+            json!({"text": r#"{"v":2,"op":"add","id":"n2","lamport":1,"device":"d1"}"#}),
+            json!({"contentType": 11}),
+        ];
+        let records = records_in(&messages);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, "n1");
+    }
+}
+
+/// Pulls the notes history. Called when the dApps section opens.
+///
+/// # Errors
+/// `Backend` when the messenger is not running; `Io` when the log cannot be written.
+#[tauri::command]
+pub async fn notes_sync_command() -> AppResult<SyncReport> {
+    let store = Store::open()?;
+    pull(&store).await
+}

@@ -345,6 +345,8 @@ pub struct DappEntry {
     /// External dApps only: the address the window opens.
     pub url: String,
     pub has_ui: bool,
+    /// Permissions from the manifest; empty for an external dApp.
+    pub permissions: Vec<String>,
 }
 
 /// External dApps the user added. Stored next to the installed plugins, not inside
@@ -419,6 +421,7 @@ pub fn dapp_list() -> AppResult<Vec<DappEntry>> {
                     version: Some(manifest.version),
                     url: String::new(),
                     has_ui: manifest.stauri.ui.is_some(),
+                    permissions: manifest.stauri.permissions.clone(),
                 });
             }
         }
@@ -431,6 +434,7 @@ pub fn dapp_list() -> AppResult<Vec<DappEntry>> {
             version: None,
             url: external.url,
             has_ui: false,
+            permissions: Vec::new(),
         });
     }
     result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -454,6 +458,7 @@ pub async fn dapp_add(url: String) -> AppResult<DappEntry> {
             version: Some(installed.version),
             url: String::new(),
             has_ui: installed.has_ui,
+            permissions: installed.permissions,
         });
     }
     let parsed = crate::providers::validate_external_url(url.trim())?;
@@ -475,6 +480,7 @@ pub async fn dapp_add(url: String) -> AppResult<DappEntry> {
         version: None,
         url: entry.url,
         has_ui: false,
+        permissions: Vec::new(),
     })
 }
 
@@ -837,6 +843,7 @@ fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, 
                 ts: now_ms(),
             };
             let saved = store.append(record).map_err(|e| e.message)?;
+            queue_push(saved.clone());
             serde_json::to_string(&saved).map_err(|e| e.to_string())
         }
         "remove" => {
@@ -860,10 +867,25 @@ fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, 
                 ts: now_ms(),
             };
             let saved = store.append(record).map_err(|e| e.message)?;
+            queue_push(saved.clone());
             serde_json::to_string(&saved).map_err(|e| e.to_string())
         }
         other => Err(format!("notes: unknown op {other}")),
     }
+}
+
+/// Sends a record to the notes channel in the background.
+///
+/// # Remarks
+/// The note is already in the local log, so a failed send costs only time: the next
+/// push or the next pull from another device carries it. Pushing inside the host
+/// call would block the plugin on the network.
+fn queue_push(record: crate::notes::NoteRecord) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::notes_sync::push(&record).await {
+            tracing::warn!(error = %e.message, "notes: push failed");
+        }
+    });
 }
 
 fn now_ms() -> u64 {

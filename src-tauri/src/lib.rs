@@ -67,6 +67,7 @@ mod invite;
 mod logging;
 mod market;
 mod notes;
+mod notes_sync;
 mod opener;
 mod profile;
 mod providers;
@@ -164,6 +165,7 @@ pub fn run() {
             dapps::dapp_list,
             dapps::dapp_open,
             dapps::dapp_remove,
+            notes_sync::notes_sync_command,
             core::seed::fetch_seed_phrase,
             core::seed::seed_word,
             core::seed::seed_challenge,

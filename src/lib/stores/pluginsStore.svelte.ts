@@ -20,6 +20,8 @@ export interface DappEntry {
   /** External dApps: the address the window opens. */
   url: string;
   has_ui: boolean;
+  /** Manifest permissions; empty for an external dApp. */
+  permissions: string[];
 }
 
 export const pluginsState = $state({
@@ -42,8 +44,28 @@ export async function loadDapps(): Promise<void> {
   try {
     pluginsState.items = await invoke<DappEntry[]>('dapp_list');
     pluginsState.loaded = true;
+    void syncNotesOnce();
   } catch (e) {
     pluginsState.error = formatError(e);
+  }
+}
+
+let notesSynced = false;
+
+/**
+ * Pulls the notes history once per session, and only when a Notes-capable dApp is
+ * installed: the pull creates the personal community on first use, and doing that
+ * for every user who merely opens the section would be an unwanted side effect.
+ */
+async function syncNotesOnce(): Promise<void> {
+  if (notesSynced) return;
+  if (!pluginsState.items.some((d) => d.permissions?.includes('notes'))) return;
+  notesSynced = true;
+  try {
+    await invoke('notes_sync_command');
+  } catch (e) {
+    notesSynced = false;
+    warn('[notes] sync failed:', e);
   }
 }
 
