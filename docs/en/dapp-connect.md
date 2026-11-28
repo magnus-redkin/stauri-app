@@ -106,7 +106,8 @@ The spike confirmed it: Extism 1.41 runs on `aarch64-linux-android` — the host
 
 - The dApps section: a "dApp manifest URL" field, install, the installed list with versions, Open and Remove.
 - Install: manifest over HTTPS → SHA-256 check of the module and `ui.tar.gz` → extraction that refuses absolute paths and `..` → atomic write to `dapps/<id>/<version>/` with a `current` pointer.
-- Run: Extism, WASI off, `allowed_hosts` empty, the memory cap from the manifest (256 pages by default), fuel per call, one host function `http_get_json` limited to the hosts in the `http:<host>` permissions, with a 60-second cache.
+- Run: Extism, WASI off, `allowed_hosts` empty, the memory cap from the manifest (256 pages by default), fuel per call, and host functions the manifest asks for: `http_get_json` (limited to the hosts in the `http:<host>` permissions, 60-second cache) and the notes functions `notes_list`, `notes_put`, `notes_remove` (behind `notes` and `notes.write`).
+- Module language is the author's choice. Market is Rust; the Notes plugin in `magnus-redkin/stauri-dapps/notes` is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain.
 - UI: served by a loopback server on a random port with a per-session token in the path, a network-less CSP; the bridge is `POST api/call` with `{function, input}`.
 - Extism needs rustc 1.96: the project pins it in `rust-toolchain.toml`.
 
@@ -133,7 +134,12 @@ Records with an unknown version or an unknown `op` are ignored rather than
 "applied just in case". A deleted note stays in the log as a tombstone and cannot
 be brought back by an older record.
 
-Storage: `<data>/notes/log.json`, plus `device`, the installation id. The transport
-(personal chat → pointer → community channel, see the `tests/integration/notes_*.sh`
-spikes) is the next step; the host functions work on the local log for now, while
-the format and the merge are final.
+Storage: `<data>/notes/log.json`, plus `device`, the installation id.
+
+Transport: a personal public chat whose topic is `sha256(public key)`, one pointer
+message `notes-community:0x…` in it, and the records themselves in that community's
+`general` channel, which status-go encrypts and the store nodes keep for a late
+device. Pull merges the channel history into the local log on the dApps section
+open; push sends a record after `notes_put`/`notes_remove` in the background. Both
+halves are proven by the `tests/integration/notes_*.sh` spikes; `src-tauri/src/notes_sync.rs`
+runs the same chain in the application.
