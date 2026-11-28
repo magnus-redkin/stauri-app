@@ -66,6 +66,7 @@ mod env;
 mod invite;
 mod logging;
 mod market;
+mod notes;
 mod opener;
 mod profile;
 mod providers;
