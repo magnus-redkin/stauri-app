@@ -214,7 +214,7 @@
       role="radiogroup"
       aria-label={i18n.t('Domain')}
     >
-      {#each ENS_DOMAINS as domain}
+      {#each ENS_DOMAINS as domain (domain)}
         <label class="flex items-center gap-1.5 cursor-pointer">
           <input
             type="radio"

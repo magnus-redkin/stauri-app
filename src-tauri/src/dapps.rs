@@ -16,7 +16,9 @@
 
 use crate::appdirs;
 use crate::core::error::{AppError, AppResult};
-use extism::{host_fn, Error, Manifest as WasmManifest, Plugin, PluginBuilder, UserData, ValType, Wasm};
+use extism::{
+    Error, Manifest as WasmManifest, Plugin, PluginBuilder, UserData, ValType, Wasm, host_fn,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -108,7 +110,8 @@ pub struct InstalledDapp {
 
 /// Root of installed dApps: `<data>/dapps`.
 fn dapps_root() -> AppResult<PathBuf> {
-    let base = appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
+    let base =
+        appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
     Ok(base.join("dapps"))
 }
 
@@ -149,7 +152,9 @@ fn checked_version(raw: &str) -> AppResult<String> {
     if ok {
         Ok(version.to_string())
     } else {
-        Err(AppError::config(format!("manifest: invalid version {raw:?}")))
+        Err(AppError::config(format!(
+            "manifest: invalid version {raw:?}"
+        )))
     }
 }
 
@@ -162,7 +167,9 @@ fn hex(digest: &[u8]) -> String {
 fn verify(bytes: &[u8], expected: &str, what: &str) -> AppResult<()> {
     let expected = expected.trim();
     if expected.is_empty() {
-        return Err(AppError::config(format!("manifest: {what} hash is missing")));
+        return Err(AppError::config(format!(
+            "manifest: {what} hash is missing"
+        )));
     }
     let actual = hex(&Sha256::digest(bytes));
     if actual.eq_ignore_ascii_case(expected) {
@@ -184,10 +191,10 @@ fn http_client() -> AppResult<reqwest::Client> {
             env!("CARGO_PKG_VERSION"),
             " (+https://github.com/magnus-redkin/stauri-app)"
         ));
-    if let Some(proxy) = crate::sysproxy::proxy_url() {
-        if let Ok(proxy) = reqwest::Proxy::all(&proxy) {
-            builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(LOOPBACK)));
-        }
+    if let Some(proxy) = crate::sysproxy::proxy_url()
+        && let Ok(proxy) = reqwest::Proxy::all(&proxy)
+    {
+        builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(LOOPBACK)));
     }
     builder
         .build()
@@ -202,7 +209,10 @@ async fn fetch_bytes(url: &str, limit: usize) -> AppResult<Vec<u8>> {
         .await
         .map_err(|e| AppError::network(format!("fetch {url}: {e}")))?;
     if !response.status().is_success() {
-        return Err(AppError::network(format!("fetch {url}: HTTP {}", response.status())));
+        return Err(AppError::network(format!(
+            "fetch {url}: HTTP {}",
+            response.status()
+        )));
     }
     let bytes = response
         .bytes()
@@ -220,9 +230,12 @@ async fn fetch_bytes(url: &str, limit: usize) -> AppResult<Vec<u8>> {
 /// Whether an archive entry may be unpacked: no absolute paths, no `..`, no drive prefix.
 fn archive_path_is_safe(path: &Path) -> bool {
     !path.is_absolute()
-        && !path
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        && !path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
 }
 
 /// Unpacks the UI bundle, refusing absolute paths and `..` components.
@@ -283,8 +296,8 @@ pub async fn dapp_install(manifest_url: String) -> AppResult<InstalledDapp> {
 async fn fetch_manifest(source: &str) -> AppResult<(DappManifest, Vec<u8>)> {
     let url = resolve_manifest_url(source)?;
     let bytes = fetch_bytes(url.as_str(), MANIFEST_LIMIT).await?;
-    let manifest: DappManifest = serde_json::from_slice(&bytes)
-        .map_err(|e| AppError::config(format!("manifest: {e}")))?;
+    let manifest: DappManifest =
+        serde_json::from_slice(&bytes).map_err(|e| AppError::config(format!("manifest: {e}")))?;
     Ok((manifest, bytes))
 }
 
@@ -323,9 +336,11 @@ async fn install_manifest(
     let staging = app_root.join(format!(".{version}.staging"));
     let target = app_root.join(&version);
     if staging.exists() {
-        std::fs::remove_dir_all(&staging).map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
+        std::fs::remove_dir_all(&staging)
+            .map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
     }
-    std::fs::create_dir_all(&staging).map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
+    std::fs::create_dir_all(&staging)
+        .map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
     std::fs::write(staging.join("module.wasm"), &module)
         .map_err(|e| AppError::io(format!("module.wasm: {e}")))?;
     std::fs::write(staging.join("manifest.json"), &manifest_bytes)
@@ -345,7 +360,8 @@ async fn install_manifest(
         )));
     }
     if target.exists() {
-        std::fs::remove_dir_all(&target).map_err(|e| AppError::io(format!("{}: {e}", target.display())))?;
+        std::fs::remove_dir_all(&target)
+            .map_err(|e| AppError::io(format!("{}: {e}", target.display())))?;
     }
     std::fs::rename(&staging, &target).map_err(|e| AppError::io(format!("install: {e}")))?;
     std::fs::write(app_root.join("current"), &version)
@@ -462,7 +478,7 @@ pub async fn dapp_check_updates() -> AppResult<Vec<DappUpdate>> {
             permissions_added,
         });
     }
-    updates.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    updates.sort_by_key(|a| a.name.to_lowercase());
     Ok(updates)
 }
 
@@ -478,14 +494,16 @@ pub async fn dapp_update(id: String) -> AppResult<InstalledDapp> {
         .ok_or_else(|| AppError::config("update: this plugin has no recorded source"))?;
     let (manifest, bytes) = fetch_manifest(&source).await?;
     if checked_id(&manifest.stauri.id)? != id {
-        return Err(AppError::config("update: the manifest names another plugin"));
+        return Err(AppError::config(
+            "update: the manifest names another plugin",
+        ));
     }
     let installed = install_manifest(&source, manifest, bytes).await?;
     // The cached instance runs the old module: drop it so the next open loads the new one.
-    if let Some(state) = SERVER.get() {
-        if let Ok(mut plugins) = state.plugins.lock() {
-            plugins.remove(&id);
-        }
+    if let Some(state) = SERVER.get()
+        && let Ok(mut plugins) = state.plugins.lock()
+    {
+        plugins.remove(&id);
     }
     Ok(installed)
 }
@@ -497,8 +515,8 @@ pub async fn dapp_update(id: String) -> AppResult<InstalledDapp> {
 /// link to a release asset. All three resolve to the manifest committed at the
 /// repository root, so a publisher does not have to teach users a filename.
 fn resolve_manifest_url(input: &str) -> AppResult<url::Url> {
-    let url = url::Url::parse(input.trim())
-        .map_err(|e| AppError::config(format!("address: {e}")))?;
+    let url =
+        url::Url::parse(input.trim()).map_err(|e| AppError::config(format!("address: {e}")))?;
     // https everywhere, except the loopback server the tests and `dev-host` use.
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
@@ -581,7 +599,8 @@ struct ExternalEntry {
 }
 
 fn externals_path() -> AppResult<PathBuf> {
-    let base = appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
+    let base =
+        appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
     Ok(base.join("dapp_entries.json"))
 }
 
@@ -619,33 +638,33 @@ fn looks_like_manifest(url: &url::Url) -> bool {
 #[tauri::command]
 pub fn dapp_list() -> AppResult<Vec<DappEntry>> {
     let mut result = Vec::new();
-    if let Ok(root) = dapps_root() {
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            for entry in entries.flatten() {
-                let dir = entry.path();
-                if !dir.is_dir() {
-                    continue;
-                }
-                let Ok(current) = std::fs::read_to_string(dir.join("current")) else {
-                    continue;
-                };
-                let version_dir = dir.join(current.trim());
-                let Ok(bytes) = std::fs::read(version_dir.join("manifest.json")) else {
-                    continue;
-                };
-                let Ok(manifest) = serde_json::from_slice::<DappManifest>(&bytes) else {
-                    continue;
-                };
-                result.push(DappEntry {
-                    id: manifest.stauri.id.clone(),
-                    kind: "plugin".into(),
-                    name: manifest.name,
-                    version: Some(manifest.version),
-                    url: String::new(),
-                    has_ui: manifest.stauri.ui.is_some(),
-                    permissions: manifest.stauri.permissions.clone(),
-                });
+    if let Ok(root) = dapps_root()
+        && let Ok(entries) = std::fs::read_dir(&root)
+    {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
             }
+            let Ok(current) = std::fs::read_to_string(dir.join("current")) else {
+                continue;
+            };
+            let version_dir = dir.join(current.trim());
+            let Ok(bytes) = std::fs::read(version_dir.join("manifest.json")) else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_slice::<DappManifest>(&bytes) else {
+                continue;
+            };
+            result.push(DappEntry {
+                id: manifest.stauri.id.clone(),
+                kind: "plugin".into(),
+                name: manifest.name,
+                version: Some(manifest.version),
+                url: String::new(),
+                has_ui: manifest.stauri.ui.is_some(),
+                permissions: manifest.stauri.permissions.clone(),
+            });
         }
     }
     for external in read_externals() {
@@ -659,7 +678,7 @@ pub fn dapp_list() -> AppResult<Vec<DappEntry>> {
             permissions: Vec::new(),
         });
     }
-    result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    result.sort_by_key(|a| a.name.to_lowercase());
     Ok(result)
 }
 
@@ -670,7 +689,8 @@ pub fn dapp_list() -> AppResult<Vec<DappEntry>> {
 /// foreign address that is not a valid external dApp URL.
 #[tauri::command]
 pub async fn dapp_add(url: String) -> AppResult<DappEntry> {
-    let parsed = url::Url::parse(url.trim()).map_err(|e| AppError::config(format!("address: {e}")))?;
+    let parsed =
+        url::Url::parse(url.trim()).map_err(|e| AppError::config(format!("address: {e}")))?;
     if is_plugin_address(&parsed) {
         let installed = dapp_install(url.trim().to_string()).await?;
         return Ok(DappEntry {
@@ -720,12 +740,13 @@ pub fn dapp_remove(id: String) -> AppResult<()> {
     let id = checked_id(&id)?;
     let dir = dapps_root()?.join(&id);
     if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
+        std::fs::remove_dir_all(&dir)
+            .map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
     }
-    if let Some(state) = SERVER.get() {
-        if let Ok(mut plugins) = state.plugins.lock() {
-            plugins.remove(&id);
-        }
+    if let Some(state) = SERVER.get()
+        && let Ok(mut plugins) = state.plugins.lock()
+    {
+        plugins.remove(&id);
     }
     Ok(())
 }
@@ -750,8 +771,8 @@ fn server() -> AppResult<Arc<ServerState>> {
     if let Some(state) = SERVER.get() {
         return Ok(state.clone());
     }
-    let server = Server::http("127.0.0.1:0")
-        .map_err(|e| AppError::internal(format!("dApp server: {e}")))?;
+    let server =
+        Server::http("127.0.0.1:0").map_err(|e| AppError::internal(format!("dApp server: {e}")))?;
     let port = server
         .server_addr()
         .to_ip()
@@ -781,7 +802,9 @@ fn new_token(state: &ServerState) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    hex(&Sha256::digest(format!("{}-{}-{}", std::process::id(), nanos, *counter).as_bytes()))
+    hex(&Sha256::digest(
+        format!("{}-{}-{}", std::process::id(), nanos, *counter).as_bytes(),
+    ))
 }
 
 fn header(name: &str, value: &str) -> Header {
@@ -829,7 +852,12 @@ fn handle(mut request: tiny_http::Request, state: &ServerState) {
     let mut segments = rest.splitn(2, '/');
     let token = segments.next().unwrap_or("");
     let tail = segments.next().unwrap_or("");
-    let id = match state.sessions.lock().ok().and_then(|s| s.get(token).cloned()) {
+    let id = match state
+        .sessions
+        .lock()
+        .ok()
+        .and_then(|s| s.get(token).cloned())
+    {
         Some(id) => id,
         None => {
             respond(request, b"unknown session".to_vec(), "text/plain", 403);
@@ -845,7 +873,12 @@ fn handle(mut request: tiny_http::Request, state: &ServerState) {
         let mut body = Vec::new();
         let mut reader = request.as_reader().take(1 << 20);
         if let Err(e) = reader.read_to_end(&mut body) {
-            respond(request, format!("read: {e}").into_bytes(), "text/plain", 400);
+            respond(
+                request,
+                format!("read: {e}").into_bytes(),
+                "text/plain",
+                400,
+            );
             return;
         }
         #[derive(Deserialize)]
@@ -857,7 +890,12 @@ fn handle(mut request: tiny_http::Request, state: &ServerState) {
         let call: Call = match serde_json::from_slice(&body) {
             Ok(call) => call,
             Err(e) => {
-                respond(request, format!("call: {e}").into_bytes(), "text/plain", 400);
+                respond(
+                    request,
+                    format!("call: {e}").into_bytes(),
+                    "text/plain",
+                    400,
+                );
                 return;
             }
         };
@@ -920,7 +958,10 @@ fn call_plugin(state: &ServerState, id: &str, function: &str, input: &str) -> Ap
 }
 
 /// Builds the sandbox for an installed dApp.
-fn build_plugin(id: &str, cache: Arc<Mutex<HashMap<String, (Instant, String)>>>) -> AppResult<Plugin> {
+fn build_plugin(
+    id: &str,
+    cache: Arc<Mutex<HashMap<String, (Instant, String)>>>,
+) -> AppResult<Plugin> {
     build_plugin_at(&dapp_dir(id)?, cache)
 }
 
@@ -940,7 +981,10 @@ fn build_plugin_at(
         .stauri
         .permissions
         .iter()
-        .filter_map(|p| p.strip_prefix("http:").map(|h| h.trim().to_ascii_lowercase()))
+        .filter_map(|p| {
+            p.strip_prefix("http:")
+                .map(|h| h.trim().to_ascii_lowercase())
+        })
         .filter(|h| !h.is_empty())
         .collect();
     let pages = manifest.memory.max_pages.unwrap_or(DEFAULT_MAX_PAGES);
@@ -1041,9 +1085,15 @@ const PERM_NOTES_WRITE: &str = "notes.write";
 /// The reason as a string: a missing permission, a malformed payload or a log
 /// failure. The plugin sees it, and the application logs it.
 fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, String> {
-    let needed = if op == "list" { PERM_NOTES } else { PERM_NOTES_WRITE };
+    let needed = if op == "list" {
+        PERM_NOTES
+    } else {
+        PERM_NOTES_WRITE
+    };
     if !state.allows(needed) {
-        return Err(format!("notes: permission {needed} is not granted to this dApp"));
+        return Err(format!(
+            "notes: permission {needed} is not granted to this dApp"
+        ));
     }
     let store = state.notes.as_ref().ok_or("notes: store is unavailable")?;
     match op {
@@ -1158,11 +1208,10 @@ host_fn!(http_get_json(user_data: HostState; url: String) -> String {
     if !allowed_host {
         return Err(Error::msg(format!("http_get_json: host not allowed: {host}")));
     }
-    if let Some((at, body)) = cache.lock().unwrap().get(&url) {
-        if at.elapsed() < CACHE_TTL {
+    if let Some((at, body)) = cache.lock().unwrap().get(&url)
+        && at.elapsed() < CACHE_TTL {
             return Ok(body.clone());
         }
-    }
     let body = blocking_fetch(&url)?;
     cache.lock().unwrap().insert(url, (Instant::now(), body.clone()));
     Ok(body)
@@ -1251,17 +1300,24 @@ fn blocking_fetch(url: &str) -> Result<String, Error> {
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
         .user_agent(concat!("Stauri/", env!("CARGO_PKG_VERSION")));
-    if let Some(proxy) = crate::sysproxy::proxy_url() {
-        if let Ok(proxy) = reqwest::Proxy::all(&proxy) {
-            builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(LOOPBACK)));
-        }
+    if let Some(proxy) = crate::sysproxy::proxy_url()
+        && let Ok(proxy) = reqwest::Proxy::all(&proxy)
+    {
+        builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(LOOPBACK)));
     }
-    let client = builder.build().map_err(|e| Error::msg(format!("client: {e}")))?;
-    let response = client.get(url).send().map_err(|e| Error::msg(format!("request: {e}")))?;
+    let client = builder
+        .build()
+        .map_err(|e| Error::msg(format!("client: {e}")))?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|e| Error::msg(format!("request: {e}")))?;
     if !response.status().is_success() {
         return Err(Error::msg(format!("HTTP {}", response.status())));
     }
-    response.text().map_err(|e| Error::msg(format!("body: {e}")))
+    response
+        .text()
+        .map_err(|e| Error::msg(format!("body: {e}")))
 }
 
 // ---------- Opening a dApp ----------
@@ -1309,14 +1365,15 @@ mod tests {
         let port = server.server_addr().to_ip().unwrap().port();
         std::thread::spawn(move || {
             for request in server.incoming_requests() {
-                match files.get(&request.url().to_string()) {
+                match files.get(request.url()) {
                     Some(body) => {
                         let _ = request
                             .respond(Response::from_data(body.clone()).with_status_code(200));
                     }
                     None => {
-                        let _ = request
-                            .respond(Response::from_data(b"missing".to_vec()).with_status_code(404));
+                        let _ = request.respond(
+                            Response::from_data(b"missing".to_vec()).with_status_code(404),
+                        );
                     }
                 }
             }
@@ -1330,10 +1387,15 @@ mod tests {
         let port = server.server_addr().to_ip().unwrap().port();
         std::thread::spawn(move || {
             for request in server.incoming_requests() {
-                let body = files.lock().unwrap().get(&request.url().to_string()).cloned();
+                let body = files
+                    .lock()
+                    .unwrap()
+                    .get(&request.url().to_string())
+                    .cloned();
                 let _ = match body {
                     Some(body) => request.respond(Response::from_data(body).with_status_code(200)),
-                    None => request.respond(Response::from_data(b"missing".to_vec()).with_status_code(404)),
+                    None => request
+                        .respond(Response::from_data(b"missing".to_vec()).with_status_code(404)),
                 };
             }
         });
@@ -1352,7 +1414,13 @@ mod tests {
         wasm
     }
 
-    fn manifest_version(id: &str, version: &str, wasm_url: &str, wasm_hash: &str, permissions: &str) -> Vec<u8> {
+    fn manifest_version(
+        id: &str,
+        version: &str,
+        wasm_url: &str,
+        wasm_hash: &str,
+        permissions: &str,
+    ) -> Vec<u8> {
         format!(
             r#"{{"name":"{id}","version":"{version}","wasm":[{{"url":"{wasm_url}","hash":"{wasm_hash}"}}],"memory":{{"max_pages":256}},"stauri":{{"id":"{id}","permissions":[{permissions}],"exports":["market_list"]}}}}"#
         )
@@ -1367,8 +1435,8 @@ mod tests {
     }
 
     fn gzip(bytes: &[u8]) -> Vec<u8> {
-        use flate2::write::GzEncoder;
         use flate2::Compression;
+        use flate2::write::GzEncoder;
         use std::io::Write;
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(bytes).unwrap();
@@ -1534,18 +1602,16 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.message.contains("does not load"), "{}", err.message);
-        assert!(!root
-            .join("dapps")
-            .join("garbage")
-            .join("current")
-            .exists());
+        assert!(!root.join("dapps").join("garbage").join("current").exists());
     }
 
     #[tokio::test]
     async fn a_manifest_404_is_refused() {
         let _ = test_data_dir();
         let base = serve(MapView::new());
-        let err = dapp_install(format!("{base}/absent.json")).await.unwrap_err();
+        let err = dapp_install(format!("{base}/absent.json"))
+            .await
+            .unwrap_err();
         assert!(err.message.contains("HTTP 404"), "{}", err.message);
     }
 
@@ -1560,7 +1626,10 @@ mod tests {
         wasm.extend_from_slice(b"boom");
         wasm.extend_from_slice(&[0x00, 0x00]);
         let result = PluginBuilder::new(WasmManifest::new([Wasm::data(wasm)])).build();
-        assert!(result.is_err(), "a module with an unknown import must not load");
+        assert!(
+            result.is_err(),
+            "a module with an unknown import must not load"
+        );
     }
 
     #[test]
@@ -1578,8 +1647,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_not_listed_in_permissions_is_refused_at_call_time() {
-        let wasm_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../stauri-dapps/market/dist/market.wasm");
+        let wasm_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../stauri-dapps/market/dist/market.wasm");
         let Ok(module) = std::fs::read(&wasm_path) else {
             eprintln!("skipping: {} is absent", wasm_path.display());
             return;
@@ -1589,7 +1658,9 @@ mod tests {
         let base = serve(MapView::from([("/module.wasm".to_string(), module)]));
         let body = manifest("denied", &format!("{base}/module.wasm"), &digest, "");
         let base2 = serve(MapView::from([("/manifest.json".to_string(), body)]));
-        dapp_install(format!("{base2}/manifest.json")).await.unwrap();
+        dapp_install(format!("{base2}/manifest.json"))
+            .await
+            .unwrap();
         let mut plugin =
             build_plugin("denied", Arc::new(Mutex::new(HashMap::new()))).expect("sandbox builds");
         let err = plugin.call::<&str, String>("market_list", "").unwrap_err();
@@ -1670,7 +1741,13 @@ mod tests {
         let module_base = serve(MapView::from([("/module.wasm".to_string(), module)]));
         let files: Arc<Mutex<MapView<String, Vec<u8>>>> = Arc::new(Mutex::new(MapView::from([(
             "/manifest.json".to_string(),
-            manifest_version("upd", "0.1.0", &format!("{module_base}/module.wasm"), &hash, ""),
+            manifest_version(
+                "upd",
+                "0.1.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "",
+            ),
         )])));
         let base = serve_shared(files.clone());
         let address = format!("{base}/manifest.json");
@@ -1682,14 +1759,23 @@ mod tests {
         // The publisher releases 0.2.0 and asks for one more permission.
         files.lock().unwrap().insert(
             "/manifest.json".to_string(),
-            manifest_version("upd", "0.2.0", &format!("{module_base}/module.wasm"), &hash, "\"notes\""),
+            manifest_version(
+                "upd",
+                "0.2.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "\"notes\"",
+            ),
         );
         let updates = dapp_check_updates().await.unwrap();
         let update = updates
             .into_iter()
             .find(|u| u.id == "upd")
             .expect("the newer version is noticed");
-        assert_eq!((update.from.as_str(), update.to.as_str()), ("0.1.0", "0.2.0"));
+        assert_eq!(
+            (update.from.as_str(), update.to.as_str()),
+            ("0.1.0", "0.2.0")
+        );
         assert_eq!(update.permissions_added, vec!["notes".to_string()]);
 
         let updated = dapp_update("upd".to_string()).await.unwrap();
@@ -1697,7 +1783,13 @@ mod tests {
         let dir = root.join("dapps").join("upd");
         assert!(dir.join("0.2.0").is_dir());
         assert!(!dir.join("0.1.0").exists(), "the old version is gone");
-        assert!(dapp_check_updates().await.unwrap().iter().all(|u| u.id != "upd"));
+        assert!(
+            dapp_check_updates()
+                .await
+                .unwrap()
+                .iter()
+                .all(|u| u.id != "upd")
+        );
     }
 
     #[test]

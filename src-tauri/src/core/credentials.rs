@@ -674,10 +674,10 @@ fn write_private(path: &std::path::Path, body: &[u8]) -> AppResult<()> {
         .map_err(|e| AppError::io(format!("rename {}: {e}", path.display())))?;
     // The rename itself is a directory entry change, and on a power loss it is the
     // directory that has to reach the disk.
-    if let Some(dir) = path.parent() {
-        if let Ok(handle) = std::fs::File::open(dir) {
-            let _ = handle.sync_all();
-        }
+    if let Some(dir) = path.parent()
+        && let Ok(handle) = std::fs::File::open(dir)
+    {
+        let _ = handle.sync_all();
     }
     Ok(())
 }
@@ -1007,7 +1007,6 @@ mod tests {
         // The counter is what makes a four-digit PIN acceptable on a device someone may
         // pick up: ten guesses out of ten thousand.
         assert_eq!(MAX_ATTEMPTS, 10);
-        assert!(MAX_ATTEMPTS < 100);
     }
 
     #[test]

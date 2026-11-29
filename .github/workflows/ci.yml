@@ -68,7 +68,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Версия — как в rust-toolchain.toml: с @stable компоненты ставятся для
+      # stable, а cargo затем выбирает закреплённый 1.96.0, где rustfmt нет.
+      - uses: dtolnay/rust-toolchain@1.96.0
         with:
           components: rustfmt, clippy
 

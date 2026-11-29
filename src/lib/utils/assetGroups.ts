@@ -67,7 +67,7 @@ export function chainGroup(chainId: number): string {
  */
 export function normalizeSymbol(symbol: string): string {
   return String(symbol || '')
-    .replace(/[​-‍﻿]/g, '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .trim()
     .toUpperCase();
 }

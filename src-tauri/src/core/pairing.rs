@@ -371,21 +371,21 @@ pub(crate) fn addresses(connection_string: &str) -> (Vec<std::net::Ipv4Addr>, Op
     let fields: Vec<&str> = body.split(':').collect();
 
     let mut addresses = Vec::new();
-    if let Some(bytes) = fields.get(1).and_then(|f| bs58::decode(f).into_vec().ok()) {
-        if let Some(&count) = bytes.first() {
-            let mut index = 1;
-            for _ in 0..count {
-                if index + 4 > bytes.len() {
-                    break;
-                }
-                addresses.push(std::net::Ipv4Addr::new(
-                    bytes[index],
-                    bytes[index + 1],
-                    bytes[index + 2],
-                    bytes[index + 3],
-                ));
-                index += 4;
+    if let Some(bytes) = fields.get(1).and_then(|f| bs58::decode(f).into_vec().ok())
+        && let Some(&count) = bytes.first()
+    {
+        let mut index = 1;
+        for _ in 0..count {
+            if index + 4 > bytes.len() {
+                break;
             }
+            addresses.push(std::net::Ipv4Addr::new(
+                bytes[index],
+                bytes[index + 1],
+                bytes[index + 2],
+                bytes[index + 3],
+            ));
+            index += 4;
         }
     }
 
@@ -497,7 +497,7 @@ pub async fn bootstrap_receiver(
     // teardown is not the caller's business: it runs on and the answer is returned with
     // the account. Doing it inline could hold the call open for minutes.
     let teardown = tokio::task::spawn_blocking(move || {
-        if let Some(_backend) = inprocess::backend().ok() {
+        if let Ok(_backend) = inprocess::backend() {
             let _ = _backend.logout();
         }
     });
@@ -773,9 +773,7 @@ fn pairing_reply_error(reply: &str) -> Option<String> {
             });
         }
     };
-    let Some(err) = value.get("error") else {
-        return None;
-    };
+    let err = value.get("error")?;
     // A nil Go error: this is the success case.
     if err.is_null() {
         return None;

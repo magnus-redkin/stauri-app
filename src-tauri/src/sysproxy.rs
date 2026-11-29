@@ -56,9 +56,7 @@ fn env_proxy_set() -> bool {
         "all_proxy",
     ]
     .iter()
-    .any(|key| {
-        std::env::var_os(key).is_some_and(|value| !value.is_empty())
-    })
+    .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
 }
 
 /// Strips the quotes `gsettings` puts around strings (`'127.0.0.1'`).
@@ -67,11 +65,7 @@ fn unquote(value: &str) -> String {
     trimmed
         .strip_prefix('\'')
         .and_then(|v| v.strip_suffix('\''))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-        })
+        .or_else(|| trimmed.strip_prefix('"').and_then(|v| v.strip_suffix('"')))
         .unwrap_or(trimmed)
         .to_string()
 }

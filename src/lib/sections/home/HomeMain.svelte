@@ -93,6 +93,7 @@
           {/if}
           <h1 class="text-2xl font-bold text-foreground">{current.title}</h1>
         </div>
+        <!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown escapes its input and builds only known tags -->
         {@html renderMarkdown(current.body)}
         {#if current.links.length > 0}
           <div class="flex flex-wrap gap-x-5 gap-y-2 pt-1">

@@ -327,8 +327,9 @@ pub async fn fetch_feed(url: String) -> AppResult<FeedResponse> {
     let bytes = match fetched {
         Some(bytes) => bytes,
         None => {
-            return Err(last_error
-                .unwrap_or_else(|| AppError::network("request failed after retries")))
+            return Err(
+                last_error.unwrap_or_else(|| AppError::network("request failed after retries"))
+            );
         }
     };
     let body = &bytes[..bytes.len().min(MAX_BODY_BYTES)];
@@ -560,10 +561,8 @@ fn apply_field(item: &mut FeedItem, field: &str, text: &str) {
                 item.url = text.trim().to_string();
             }
         }
-        "pubDate" | "published" | "updated" | "date" => {
-            if item.published_at.is_none() {
-                item.published_at = parse_date(text);
-            }
+        "pubDate" | "published" | "updated" | "date" if item.published_at.is_none() => {
+            item.published_at = parse_date(text);
         }
         _ => {}
     }
@@ -639,14 +638,19 @@ fn clean_text_lines(input: &str) -> String {
             }
             '>' => {
                 in_tag = false;
-                let name = tag
-                    .trim()
-                    .trim_start_matches('/')
-                    .to_ascii_lowercase();
+                let name = tag.trim().trim_start_matches('/').to_ascii_lowercase();
                 let closing = tag.trim_start().starts_with('/');
                 let block = matches!(
                     name.as_str(),
-                    "p" | "div" | "li" | "tr" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5"
+                    "p" | "div"
+                        | "li"
+                        | "tr"
+                        | "blockquote"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
                         | "h6"
                 );
                 if name == "br" || (block && closing) || (name == "li" && !closing) {
@@ -847,7 +851,10 @@ fn html_to_safe_html(input: &str) -> String {
         }
     }
 
-    out.replace("<p></p>", "").replace("<p> </p>", "").trim().to_string()
+    out.replace("<p></p>", "")
+        .replace("<p> </p>", "")
+        .trim()
+        .to_string()
 }
 
 /// The same for markup delivered as plain text (an HTML page).
@@ -1179,7 +1186,10 @@ mod tests {
         // Blank runs collapse.
         assert_eq!(clean_text_lines("a<br><br><br>b"), "a\nb");
         // A list keeps its items on separate lines.
-        assert_eq!(clean_text_lines("<ul><li>one</li><li>two</li></ul>"), "one\ntwo");
+        assert_eq!(
+            clean_text_lines("<ul><li>one</li><li>two</li></ul>"),
+            "one\ntwo"
+        );
     }
 
     #[test]

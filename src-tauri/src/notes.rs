@@ -86,10 +86,12 @@ pub struct Note {
 /// the result with `deleted: true` so a caller can answer "was it deleted?" the
 /// same way it answers "what is in it?".
 pub fn merge(records: &[NoteRecord]) -> Vec<Note> {
-    let mut winners: std::collections::HashMap<&str, &NoteRecord> = std::collections::HashMap::new();
+    let mut winners: std::collections::HashMap<&str, &NoteRecord> =
+        std::collections::HashMap::new();
     for record in records.iter().filter(|r| r.is_supported()) {
         match winners.get(record.id.as_str()) {
-            Some(current) if (current.lamport, &current.device) >= (record.lamport, &record.device) => {}
+            Some(current)
+                if (current.lamport, &current.device) >= (record.lamport, &record.device) => {}
             _ => {
                 winners.insert(record.id.as_str(), record);
             }
@@ -105,7 +107,11 @@ pub fn merge(records: &[NoteRecord]) -> Vec<Note> {
             deleted: record.op == OP_DELETE,
         })
         .collect();
-    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
+    notes.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     notes
 }
 
@@ -121,9 +127,11 @@ impl Store {
     /// # Errors
     /// `Config` when no data directory is known.
     pub fn open() -> AppResult<Store> {
-        let base = appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
+        let base =
+            appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
         let dir = base.join("notes");
-        std::fs::create_dir_all(&dir).map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
         Ok(Store { dir })
     }
 
@@ -169,8 +177,9 @@ impl Store {
     /// `Io` when the file exists but cannot be read; a missing file is an empty log.
     pub fn records(&self) -> AppResult<Vec<NoteRecord>> {
         match std::fs::read(self.log_path()) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| AppError::io(format!("notes log: {e}"))),
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| AppError::io(format!("notes log: {e}")))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(AppError::io(format!("notes log: {e}"))),
         }
@@ -221,8 +230,10 @@ impl Store {
         let staging = self.dir.join("log.json.tmp");
         let bytes = serde_json::to_vec_pretty(records)
             .map_err(|e| AppError::internal(format!("notes log: {e}")))?;
-        std::fs::write(&staging, bytes).map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
-        std::fs::rename(&staging, &path).map_err(|e| AppError::io(format!("{}: {e}", path.display())))
+        std::fs::write(&staging, bytes)
+            .map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
+        std::fs::rename(&staging, &path)
+            .map_err(|e| AppError::io(format!("{}: {e}", path.display())))
     }
 }
 
@@ -299,8 +310,14 @@ mod tests {
 
     #[test]
     fn a_tie_is_broken_by_device_and_is_stable() {
-        let left = vec![rec("a", OP_UPDATE, 5, "d1", "left"), rec("a", OP_UPDATE, 5, "d2", "right")];
-        let right = vec![rec("a", OP_UPDATE, 5, "d2", "right"), rec("a", OP_UPDATE, 5, "d1", "left")];
+        let left = vec![
+            rec("a", OP_UPDATE, 5, "d1", "left"),
+            rec("a", OP_UPDATE, 5, "d2", "right"),
+        ];
+        let right = vec![
+            rec("a", OP_UPDATE, 5, "d2", "right"),
+            rec("a", OP_UPDATE, 5, "d1", "left"),
+        ];
         assert_eq!(merge(&left)[0].title, "right");
         assert_eq!(merge(&right)[0].title, "right");
     }

@@ -442,8 +442,8 @@ async fn receiver_handshake(
                 break accepted.map_err(|e| AppError::network(format!("accepting the other device failed: {e}")))?;
             }
             datagram = udp.recv_from(&mut buffer) => {
-                if let Ok((length, from)) = datagram {
-                    if length >= 4 && &buffer[..4] == PROBE_TAG {
+                if let Ok((length, from)) = datagram
+                    && length >= 4 && &buffer[..4] == PROBE_TAG {
                         crate::core::trace::line(&format!("pairing lan probe from {from}"));
                         let mut reply = Vec::with_capacity(54);
                         reply.extend_from_slice(REPLY_TAG);
@@ -453,7 +453,6 @@ async fn receiver_handshake(
                         // A lost answer is not an error: the sender probes again.
                         let _ = udp.send_to(&reply, from).await;
                     }
-                }
             }
             () = tokio::time::sleep(wait) => {
                 return Err(AppError::network("no other device answered"));
@@ -647,11 +646,11 @@ async fn receiver_task(
     }
     .await;
 
-    if let Err(e) = result {
-        if !cancel.load(Ordering::SeqCst) {
-            crate::core::trace::line(&format!("pairing lan receiver failed: {}", e.message));
-            fail(&status, e.message);
-        }
+    if let Err(e) = result
+        && !cancel.load(Ordering::SeqCst)
+    {
+        crate::core::trace::line(&format!("pairing lan receiver failed: {}", e.message));
+        fail(&status, e.message);
     }
 }
 
@@ -719,11 +718,11 @@ async fn sender_task(
     }
     .await;
 
-    if let Err(e) = result {
-        if !cancel.load(Ordering::SeqCst) {
-            crate::core::trace::line(&format!("pairing lan sender failed: {}", e.message));
-            fail(&status, e.message);
-        }
+    if let Err(e) = result
+        && !cancel.load(Ordering::SeqCst)
+    {
+        crate::core::trace::line(&format!("pairing lan sender failed: {}", e.message));
+        fail(&status, e.message);
     }
 }
 

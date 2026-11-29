@@ -17,7 +17,7 @@
 
 use crate::core::error::{AppError, AppResult};
 use crate::notes::{NoteRecord, Store};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Prefix of the pointer message that carries the community id.
 const POINTER_PREFIX: &str = "notes-community:";
@@ -42,7 +42,13 @@ pub struct SyncReport {
 pub fn topic_for(public_key: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(public_key.as_bytes());
-    format!("0x{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    format!(
+        "0x{}",
+        digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    )
 }
 
 /// The community id carried by a pointer message.
@@ -237,7 +243,10 @@ mod tests {
     #[test]
     fn a_pointer_is_read_and_garbage_is_ignored() {
         let id = "0x025aa10211bf494d03a7e4fead2feaea3cf3f83955e596e14ab7186d8f4adbe699";
-        assert_eq!(pointer_of(&format!("notes-community:{id}")), Some(id.to_string()));
+        assert_eq!(
+            pointer_of(&format!("notes-community:{id}")),
+            Some(id.to_string())
+        );
         assert_eq!(
             pointer_of(&format!("notes-community:{id} trailing")),
             Some(id.to_string())

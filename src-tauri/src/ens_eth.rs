@@ -124,7 +124,7 @@ fn bytes32_word(hex: &str) -> AppResult<[u8; 32]> {
 
 fn padded(data: &[u8]) -> Vec<u8> {
     let mut out = data.to_vec();
-    while out.len() % 32 != 0 {
+    while !out.len().is_multiple_of(32) {
         out.push(0);
     }
     out
@@ -320,7 +320,10 @@ pub fn decode_address(data: &[u8]) -> AppResult<String> {
     let word = first_word(data)?;
     Ok(format!(
         "0x{}",
-        word[12..].iter().map(|b| format!("{b:02x}")).collect::<String>()
+        word[12..]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     ))
 }
 
@@ -335,7 +338,7 @@ fn hex0x(bytes: &[u8]) -> String {
 
 fn unhex(value: &str) -> AppResult<Vec<u8>> {
     let hex = value.trim().trim_start_matches("0x");
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err(AppError::network("eth_call: odd-length answer"));
     }
     (0..hex.len() / 2)
@@ -436,23 +439,32 @@ pub fn quote_sync(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote>
     let duration = years as u64 * SECONDS_PER_YEAR;
     let node = node_for(&label);
 
-    let available =
-        decode_bool(&eth_call_sync(chain_id, CONTROLLER, &calldata_available(&label))?)?;
+    let available = decode_bool(&eth_call_sync(
+        chain_id,
+        CONTROLLER,
+        &calldata_available(&label),
+    )?)?;
     let (base, premium) = decode_pair(&eth_call_sync(
         chain_id,
         CONTROLLER,
         &calldata_rent_price(&label, duration),
     )?)?;
-    let controller_ok =
-        decode_bool(&eth_call_sync(chain_id, REGISTRAR, &calldata_controllers(CONTROLLER)?)?)?;
+    let controller_ok = decode_bool(&eth_call_sync(
+        chain_id,
+        REGISTRAR,
+        &calldata_controllers(CONTROLLER)?,
+    )?)?;
     let min_age = decode_u128(&eth_call_sync(
         chain_id,
         CONTROLLER,
         &calldata_min_commitment_age(),
     )?)? as u64;
     let owner = decode_address(&eth_call_sync(chain_id, REGISTRY, &calldata_owner(&node))?)?;
-    let resolver =
-        decode_address(&eth_call_sync(chain_id, REGISTRY, &calldata_resolver(&node))?)?;
+    let resolver = decode_address(&eth_call_sync(
+        chain_id,
+        REGISTRY,
+        &calldata_resolver(&node),
+    )?)?;
 
     Ok(EthQuote {
         available,
@@ -504,7 +516,8 @@ fn now_secs() -> u64 {
 }
 
 fn state_dir() -> AppResult<PathBuf> {
-    let base = appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
+    let base =
+        appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
     let dir = base.join("ens");
     std::fs::create_dir_all(&dir).map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
     Ok(dir)
@@ -597,7 +610,10 @@ async fn send_contract_call(
         "data": hex0x(data),
     });
     let built = backend
-        .call("wallet_buildTransaction", serde_json::json!([chain_id, args.to_string()]))
+        .call(
+            "wallet_buildTransaction",
+            serde_json::json!([chain_id, args.to_string()]),
+        )
         .await?;
     let message = built
         .get("messageToSign")
@@ -611,7 +627,10 @@ async fn send_contract_call(
 
     // 2. Sign.
     let signature = backend
-        .call("wallet_signMessage", serde_json::json!([message, from, password]))
+        .call(
+            "wallet_signMessage",
+            serde_json::json!([message, from, password]),
+        )
         .await?
         .as_str()
         .ok_or_else(|| AppError::backend("backend returned no signature"))?
@@ -645,7 +664,9 @@ async fn send_contract_call(
 /// the commitment cannot be read.
 pub async fn prepare(chain_id: u64, owner: &str, input: &str, years: u32) -> AppResult<Purchase> {
     if chain_id != CHAIN_MAINNET {
-        return Err(AppError::config("имена .eth поддерживаются только в mainnet"));
+        return Err(AppError::config(
+            "имена .eth поддерживаются только в mainnet",
+        ));
     }
     if !is_address(owner) {
         return Err(AppError::config("invalid wallet address"));
@@ -678,7 +699,12 @@ pub async fn prepare(chain_id: u64, owner: &str, input: &str, years: u32) -> App
     let commitment = if saved_commitment != [0u8; 32] {
         saved_commitment
     } else {
-        let answer = eth_call(chain_id, CONTROLLER, &calldata_make_commitment(&registration)?).await?;
+        let answer = eth_call(
+            chain_id,
+            CONTROLLER,
+            &calldata_make_commitment(&registration)?,
+        )
+        .await?;
         let mut commitment = [0u8; 32];
         commitment.copy_from_slice(first_word(&answer)?);
         commitment
@@ -876,7 +902,9 @@ mod tests {
         pair.extend(word(5));
         pair.extend(word(7));
         assert_eq!(decode_pair(&pair).unwrap(), (5, 7));
-        let address = decode_address(&address_word("0x000000000000000000000000000000000000dEaD").unwrap()).unwrap();
+        let address =
+            decode_address(&address_word("0x000000000000000000000000000000000000dEaD").unwrap())
+                .unwrap();
         assert_eq!(address, "0x000000000000000000000000000000000000dead");
         assert!(decode_u128(&[0u8; 16]).is_err());
         assert!(decode_pair(&[0u8; 40]).is_err());

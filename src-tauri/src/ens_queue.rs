@@ -93,10 +93,10 @@ fn view(request: &EnsRequest) -> EnsRequestView {
 }
 
 fn update(id: &str, change: impl FnOnce(&mut EnsRequest)) {
-    if let Ok(mut list) = requests().lock() {
-        if let Some(request) = list.iter_mut().find(|r| r.id == id) {
-            change(request);
-        }
+    if let Ok(mut list) = requests().lock()
+        && let Some(request) = list.iter_mut().find(|r| r.id == id)
+    {
+        change(request);
     }
 }
 
@@ -133,11 +133,6 @@ pub fn list() -> Vec<EnsRequestView> {
         .filter(|r| r.state == "awaiting")
         .map(view)
         .collect()
-}
-
-/// Every request this session, newest last; the section may show history.
-pub fn all() -> Vec<EnsRequestView> {
-    requests().lock().unwrap().iter().map(view).collect()
 }
 
 /// One request by id.

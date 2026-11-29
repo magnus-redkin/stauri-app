@@ -571,7 +571,7 @@ export async function restoreAccount(
       if (isWrongPassword(reason)) throw new LocalProfileLockedError(phraseKeyUid!);
       // Anything else is not a password problem, and offering to delete the local copy
       // for it would destroy data without solving anything.
-      throw new Error(reason);
+      throw new Error(reason, { cause: e });
     }
     await finishSignIn(password);
     // The twelve words are on screen and were accepted: the phrase is known by
@@ -590,7 +590,7 @@ export async function restoreAccount(
   } catch (e) {
     const reason = formatError(e);
     warn(`[boot] restoreAccount failed: ${reason}`);
-    throw new Error(restoreFailureHint(reason));
+    throw new Error(restoreFailureHint(reason), { cause: e });
   }
 
   await finishSignIn(password);

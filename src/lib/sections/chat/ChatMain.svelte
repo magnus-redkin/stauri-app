@@ -703,6 +703,7 @@
                       class="text-sm leading-relaxed mt-1 break-words [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:mb-0.5 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:bg-secondary [&_code]:px-1 [&_code]:rounded"
                       onclick={handleFeedLink}
                     >
+                      <!-- eslint-disable-next-line svelte/no-at-html-tags -- feed HTML is sanitised by html_to_safe_html in Rust -->
                       {@html item.html || item.summary}
                     </div>
                     <button

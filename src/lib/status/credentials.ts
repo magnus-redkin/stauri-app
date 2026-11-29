@@ -123,7 +123,7 @@ export function generatePassword(): string {
 function pickIndex(size: number): number {
   const limit = Math.floor(0x100000000 / size) * size;
   const buffer = new Uint32Array(1);
-  let value = 0;
+  let value: number;
   do {
     crypto.getRandomValues(buffer);
     value = buffer[0];

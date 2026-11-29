@@ -26,6 +26,10 @@ export default [
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
+      // The rule targets collections stored in `$state`. Every instance here is a
+      // local map or an immutable constant inside a function, where SvelteMap would
+      // add reactivity nobody subscribes to.
+      'svelte/prefer-svelte-reactivity': 'off',
     },
   },
   {
@@ -61,6 +65,7 @@ export default [
     },
   },
   {
-    ignores: ['build/', 'dist/', '.svelte-kit/', 'node_modules/', 'src-tauri/'],
+    // `static/docs/viewer.js` is built by scripts/build-viewer.mjs and ships as is.
+    ignores: ['build/', 'dist/', '.svelte-kit/', 'node_modules/', 'src-tauri/', 'static/docs/'],
   },
 ];

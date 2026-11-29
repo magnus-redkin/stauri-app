@@ -59,6 +59,6 @@ mod tests {
 
     #[test]
     fn backend_handle_is_cheap_and_uniform() {
-        assert_eq!(Backend::new(), Backend::default());
+        assert_eq!(Backend::new(), Backend);
     }
 }
