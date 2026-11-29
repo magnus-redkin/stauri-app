@@ -78,7 +78,7 @@ What works today, and what is next. The list is short on purpose: only what shap
 - Profile: create, PIN, log in, seed phrase, display name.
 - Chats, channels, contacts, comments.
 - Wallet: assets, send, receive, swap; ENS name.
-- Market, external feeds, dApps in separate windows.
+- Market as a plugin, external feeds, dApps in separate windows.
 - Four themes, four languages.
 - Android build; network switching without restart.
 

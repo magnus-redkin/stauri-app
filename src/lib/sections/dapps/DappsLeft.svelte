@@ -10,7 +10,7 @@
   import { i18n } from '$lib/i18n';
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
   import { dappsState, selectProvider, removeProvider, resetDappsView } from '$lib/stores/dappsStore.svelte';
-  import { pluginsState, loadDapps, openDapp, removeDapp, showAddDapp } from '$lib/stores/pluginsStore.svelte';
+  import { pluginsState, loadDapps, openDapp, removeDapp, showAddDapp, applyUpdate } from '$lib/stores/pluginsStore.svelte';
 
   const providers = $derived(dappsState.providers);
 
@@ -63,6 +63,20 @@
               </div>
             </div>
           </button>
+          {#if dapp.kind === 'plugin' && pluginsState.updates[dapp.id]}
+            <button
+              onclick={(e) => { e.stopPropagation(); applyUpdate(dapp); }}
+              class="mx-3 mb-2 -mt-1 px-2 py-1 rounded-md border border-primary/40 text-xs text-primary hover:bg-primary/10 transition-colors"
+              disabled={pluginsState.updating === dapp.id}
+              title={pluginsState.updates[dapp.id].permissions_added.length
+                ? `${i18n.t('New permissions requested')}: ${pluginsState.updates[dapp.id].permissions_added.join(', ')}`
+                : i18n.t('Install the update')}
+            >
+              {pluginsState.updating === dapp.id
+                ? i18n.t('Updating…')
+                : `${i18n.t('Update to')} v${pluginsState.updates[dapp.id].to}`}
+            </button>
+          {/if}
           <button
             onclick={(e) => { e.stopPropagation(); removeDapp(dapp); }}
             class="absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded text-muted-foreground opacity-0 group-hover/row:opacity-100 focus:opacity-100 hover:text-destructive transition-opacity"

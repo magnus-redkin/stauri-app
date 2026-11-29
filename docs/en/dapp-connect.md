@@ -75,9 +75,9 @@ scripts/build.sh
 
 Install hash: `scripts/build.sh` builds the module and writes its SHA-256 into `manifest.json`; release v0.1.0 carries that artifact, and the hash in the manifest and in the release match.
 
-## 7. Market as a built-in section
+## 7. Market as a plugin
 
-Stauri's Market section stays until the `market` plugin is installed. After that the section renders the plugin's UI bundle and takes data from `market_list`; the built-in `fetch_market_data` and `MarketMain.svelte` can then be removed. This is the first case of a built-in page being replaced by a plugin; other sections follow the same template.
+The built-in Market section is gone: once the plugin proved the mechanism, `market.rs`, `fetch_market_data` and `MarketMain.svelte` were deleted, and the icon disappeared from the navigation. Market installs from its repository like any other plugin. Stauri keeps Chat and Wallet as sections of its own; the rest arrives as plugins.
 
 ## 8. Security — what is checked and what is guaranteed
 
@@ -109,6 +109,8 @@ The spike confirmed it: Extism 1.41 runs on `aarch64-linux-android` — the host
 - Run: Extism, WASI off, `allowed_hosts` empty, the memory cap from the manifest (256 pages by default), fuel per call, and host functions the manifest asks for: `http_get_json` (limited to the hosts in the `http:<host>` permissions, 60-second cache) and the notes functions `notes_list`, `notes_put`, `notes_remove` (behind `notes` and `notes.write`).
 - Module language is the author's choice. Market is Rust; the Notes plugin in `magnus-redkin/stauri-dapp-notes` is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain.
 - UI: served by a loopback server on a random port with a per-session token in the path, a network-less CSP; the bridge is `POST api/call` with `{function, input}`.
+- Address: a manifest URL, or a GitHub repository — `https://github.com/owner/repo`, its `releases/latest` page, or a link to a release asset. All of them resolve to `manifest.json` at the repository root, which the release pipeline updates, so the install link stays short and stable.
+- Updates: the address a plugin was installed from is recorded next to it. `dapp_check_updates` reads that address, compares versions and reports the permissions the new manifest adds; `dapp_update` stages the new module, checks that it instantiates, switches `current` and deletes the previous version immediately. Nothing updates without the user's confirmation.
 - Extism needs rustc 1.96: the project pins it in `rust-toolchain.toml`.
 
 Not yet: an ed25519 manifest signature, a name registry and ENS, dApp windows on Android (desktop only for now), consent prompts for future "dangerous" host functions.

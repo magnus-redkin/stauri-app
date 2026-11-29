@@ -176,7 +176,7 @@ fn full_name(username: &str) -> String {
 ///
 /// Lowercased first: ENS names are case-insensitive, while a case-sensitive
 /// hash would produce a node nobody else looks at.
-fn namehash(name: &str) -> [u8; 32] {
+pub(crate) fn namehash(name: &str) -> [u8; 32] {
     let mut node = [0u8; 32];
     let lower = name.trim().to_lowercase();
     if lower.is_empty() {

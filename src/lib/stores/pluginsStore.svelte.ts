@@ -7,6 +7,7 @@
  * Stauri. See `docs/en/dapp-connect.md`.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { i18n } from '$lib/i18n';
 import { formatError } from '$lib/utils/errors';
 import { warn } from '$lib/utils/log';
 
@@ -24,6 +25,16 @@ export interface DappEntry {
   permissions: string[];
 }
 
+/** A newer version found for an installed plugin. Matches `DappUpdate` in Rust. */
+export interface DappUpdate {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  /** Permissions the new manifest adds to the ones already granted. */
+  permissions_added: string[];
+}
+
 export const pluginsState = $state({
   items: [] as DappEntry[],
   /** Address typed into the add field. */
@@ -37,6 +48,10 @@ export const pluginsState = $state({
   error: '',
   isAdding: false,
   loaded: false,
+  /** Newer versions found at each plugin's source, keyed by id. */
+  updates: {} as Record<string, DappUpdate>,
+  /** Plugin whose update is being installed. */
+  updating: '',
 });
 
 /** Reads plugins and external dApps. */
@@ -45,8 +60,51 @@ export async function loadDapps(): Promise<void> {
     pluginsState.items = await invoke<DappEntry[]>('dapp_list');
     pluginsState.loaded = true;
     void syncNotesOnce();
+    void refreshUpdates();
   } catch (e) {
     pluginsState.error = formatError(e);
+  }
+}
+
+/**
+ * Asks the host which installed plugins have a newer version at their source.
+ *
+ * Nothing is downloaded beyond the manifests: the modules arrive only when the
+ * user accepts an update.
+ */
+export async function refreshUpdates(): Promise<void> {
+  try {
+    const found = await invoke<DappUpdate[]>('dapp_check_updates');
+    pluginsState.updates = Object.fromEntries(found.map((u) => [u.id, u]));
+  } catch (e) {
+    warn('[dapp] update check failed:', e);
+  }
+}
+
+/**
+ * Installs the newer version of a plugin.
+ *
+ * The manifest is the only authority here, so a version that asks for permissions
+ * the installed one did not have is confirmed separately: an update must not become
+ * a way to read the notes log this plugin never had access to.
+ */
+export async function applyUpdate(entry: DappEntry): Promise<void> {
+  const update = pluginsState.updates[entry.id];
+  if (!update || pluginsState.updating) return;
+  if (update.permissions_added.length > 0) {
+    const question = `${i18n.t('New permissions requested')}: ${update.permissions_added.join(', ')}\n\n${i18n.t('Install the update?')}`;
+    if (!window.confirm(question)) return;
+  }
+  pluginsState.updating = entry.id;
+  pluginsState.error = '';
+  try {
+    await invoke('dapp_update', { id: entry.id });
+    if (pluginsState.selected?.id === entry.id) closeDapp();
+    await loadDapps();
+  } catch (e) {
+    pluginsState.error = formatError(e);
+  } finally {
+    pluginsState.updating = '';
   }
 }
 
@@ -141,13 +199,13 @@ export const PLUGIN_EXAMPLES: { id: string; icon: string; title: string; sub: st
     icon: '◈',
     title: 'Market',
     sub: 'Plugin: coin list with prices, 24-hour change, volume and market cap',
-    url: 'https://github.com/magnus-redkin/stauri-dapp-market/releases/download/v0.1.3/market-manifest.json',
+    url: 'https://github.com/magnus-redkin/stauri-dapp-market',
   },
   {
     id: 'notes',
     icon: '✎',
     title: 'Notes',
     sub: 'Plugin: a notebook written in Nim — list, search and an editor',
-    url: 'https://github.com/magnus-redkin/stauri-dapp-notes/releases/download/v0.1.0/notes-manifest.json',
+    url: 'https://github.com/magnus-redkin/stauri-dapp-notes',
   },
 ];

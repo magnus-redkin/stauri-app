@@ -8,12 +8,11 @@
 //! * [`config`] — network configuration detection and loading;
 //! * [`env`] — locating and loading `.env`;
 //! * [`commands`] — commands exposed to the frontend;
-//! * [`market`] — CoinGecko data;
 //! * [`logging`] — file and stderr logging with secret scrubbing;
 //! * [`updater`] — update check and installation.
 //!
 //! Money movement (`transfer`, `ens`, `swap`, `router`) and the data layer
-//! (`providers`, `market`) stay outside the core on purpose: they use it, and
+//! (`providers`) stay outside the core on purpose: they use it, and
 //! they are the parts most likely to be rewritten or replaced.
 
 use tauri::Manager;
@@ -62,10 +61,10 @@ mod core;
 mod dapp;
 mod dapps;
 mod ens;
+mod ens_eth;
 mod env;
 mod invite;
 mod logging;
-mod market;
 mod notes;
 mod notes_sync;
 mod opener;
@@ -159,12 +158,13 @@ pub fn run() {
             commands::status_call,
             commands::status_rpc,
             commands::log_frontend,
-            market::fetch_market_data,
             dapps::dapp_install,
             dapps::dapp_add,
             dapps::dapp_list,
             dapps::dapp_open,
             dapps::dapp_remove,
+            dapps::dapp_check_updates,
+            dapps::dapp_update,
             notes_sync::notes_sync_command,
             core::seed::fetch_seed_phrase,
             core::seed::seed_word,

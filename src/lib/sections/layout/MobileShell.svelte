@@ -8,7 +8,7 @@
    * always visible.
    */
   import type { Snippet } from 'svelte';
-  import { ArrowLeft, ArrowRight, Home, User, MessageCircle, Wallet, Blocks, Store, Settings } from 'lucide-svelte';
+  import { ArrowLeft, ArrowRight, Home, User, MessageCircle, Wallet, Blocks, Settings } from 'lucide-svelte';
   import { updateState } from '$lib/stores/updaterState.svelte';
 
   let {
@@ -33,14 +33,13 @@
     history: { canBack: boolean; canForward: boolean; back: () => void; forward: () => void };
   } = $props();
 
-  // Order from the specification: Home, Profile, Chat, Wallet, dApps, Market.
+  // Order from the specification: Home, Profile, Chat, Wallet, dApps.
   const menu = [
     { id: 'home', icon: Home, label: 'Home' },
     { id: 'profile', icon: User, label: 'Profile' },
     { id: 'chat', icon: MessageCircle, label: 'Chat' },
     { id: 'wallet', icon: Wallet, label: 'Wallet' },
     { id: 'dapps', icon: Blocks, label: 'dApps' },
-    { id: 'market', icon: Store, label: 'Market' },
     { id: 'settings', icon: Settings, label: 'Settings' },
   ];
 

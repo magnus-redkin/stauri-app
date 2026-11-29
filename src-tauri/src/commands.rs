@@ -90,7 +90,13 @@ pub async fn start_rpc_proxy(
     upstreams: HashMap<u64, String>,
 ) -> AppResult<u16> {
     let state = app.state::<rpc_proxy::RpcProxyState>();
-    rpc_proxy::start(&state, upstreams).await
+    let port = rpc_proxy::start(&state, upstreams).await?;
+    // `.eth` reads call the registrar through the same forwarder; the module
+    // keeps the pair because host functions have no AppHandle to ask.
+    if let Some(secret) = state.secret() {
+        crate::ens_eth::set_proxy(port, secret);
+    }
+    Ok(port)
 }
 
 /// Returns the secret every request to the forwarder must carry in its path.

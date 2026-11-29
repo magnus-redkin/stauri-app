@@ -42,6 +42,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 const CACHE_TTL: Duration = Duration::from_secs(60);
 /// Local addresses never go through the system proxy.
 const LOOPBACK: &str = "127.0.0.1,localhost,::1";
+/// File that records where a plugin was installed from, for update checks.
+const SOURCE_FILE: &str = "source";
 
 /// The parts of an Extism manifest Stauri reads. Unknown fields are ignored so a
 /// dApp may carry its own data.
@@ -259,27 +261,52 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// Installs a dApp from its manifest.
+/// Installs a dApp from the address the user typed.
+///
+/// The address is a manifest URL, a GitHub repository, or its `releases/latest`
+/// page; the last two resolve to `manifest.json` at the repository root, which the
+/// release pipeline updates on every version. The source is recorded next to the
+/// installed version so an update check goes back to the same place.
 ///
 /// # Errors
 /// `Config` for an invalid or incomplete manifest, `Network` for a failed download or a
 /// hash mismatch, `Io` for the archive or the data directory.
 #[tauri::command]
 pub async fn dapp_install(manifest_url: String) -> AppResult<InstalledDapp> {
-    let manifest_bytes = fetch_bytes(&manifest_url, MANIFEST_LIMIT).await?;
-    let manifest: DappManifest = serde_json::from_slice(&manifest_bytes)
+    let source = manifest_url.trim().to_string();
+    let (manifest, bytes) = fetch_manifest(&source).await?;
+    install_manifest(&source, manifest, bytes).await
+}
+
+/// Downloads and parses the manifest an address points at.
+async fn fetch_manifest(source: &str) -> AppResult<(DappManifest, Vec<u8>)> {
+    let url = resolve_manifest_url(source)?;
+    let bytes = fetch_bytes(url.as_str(), MANIFEST_LIMIT).await?;
+    let manifest: DappManifest = serde_json::from_slice(&bytes)
         .map_err(|e| AppError::config(format!("manifest: {e}")))?;
+    Ok((manifest, bytes))
+}
+
+/// Stages, checks and activates one manifest.
+///
+/// The module must instantiate before anything replaces the current version, so a
+/// broken update leaves the working plugin in place.
+async fn install_manifest(
+    source: &str,
+    manifest: DappManifest,
+    manifest_bytes: Vec<u8>,
+) -> AppResult<InstalledDapp> {
     let id = checked_id(&manifest.stauri.id)?;
     let version = checked_version(&manifest.version)?;
     if manifest.stauri.exports.is_empty() {
         return Err(AppError::config("manifest: stauri.exports is empty"));
     }
-    let source = manifest
+    let wasm = manifest
         .wasm
         .first()
         .ok_or_else(|| AppError::config("manifest: no wasm entry"))?;
-    let module = fetch_bytes(&source.url, MODULE_LIMIT).await?;
-    verify(&module, &source.hash, "module")?;
+    let module = fetch_bytes(&wasm.url, MODULE_LIMIT).await?;
+    verify(&module, &wasm.hash, "module")?;
 
     let ui = match &manifest.stauri.ui {
         Some(bundle) => {
@@ -322,6 +349,9 @@ pub async fn dapp_install(manifest_url: String) -> AppResult<InstalledDapp> {
     std::fs::rename(&staging, &target).map_err(|e| AppError::io(format!("install: {e}")))?;
     std::fs::write(app_root.join("current"), &version)
         .map_err(|e| AppError::io(format!("current: {e}")))?;
+    std::fs::write(app_root.join(SOURCE_FILE), source)
+        .map_err(|e| AppError::io(format!("source: {e}")))?;
+    remove_other_versions(&app_root, &version);
     tracing::info!(id = %id, version = %version, "dApp installed");
 
     Ok(InstalledDapp {
@@ -332,6 +362,197 @@ pub async fn dapp_install(manifest_url: String) -> AppResult<InstalledDapp> {
         exports: manifest.stauri.exports,
         has_ui: ui.is_some(),
     })
+}
+
+/// Deletes every version except the one now current.
+///
+/// The user asked for no old versions on disk: an update replaces the plugin
+/// instead of accumulating it. Inside the version directory the module is never
+/// touched by another call, so this cannot remove a running copy.
+fn remove_other_versions(app_root: &Path, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(app_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == keep || name == "current" || name == SOURCE_FILE {
+            continue;
+        }
+        if entry.path().is_dir() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Where a plugin was installed from, when that was recorded.
+fn installed_source(id: &str) -> Option<String> {
+    let path = dapps_root().ok()?.join(id).join(SOURCE_FILE);
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// A later version found for an installed plugin.
+#[derive(Debug, Clone, Serialize)]
+pub struct DappUpdate {
+    pub id: String,
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    /// Permissions the new manifest adds to the ones already granted.
+    pub permissions_added: Vec<String>,
+}
+
+/// Checks every installed plugin against the source it came from.
+///
+/// A plugin whose source cannot be fetched is skipped rather than reported: one
+/// dead host must not break the check for the others. Nothing is installed here.
+///
+/// # Errors
+/// `Config` when no data directory is known.
+#[tauri::command]
+pub async fn dapp_check_updates() -> AppResult<Vec<DappUpdate>> {
+    let mut updates = Vec::new();
+    let root = dapps_root()?;
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(updates);
+    };
+    for entry in entries.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().to_string();
+        let Some(source) = installed_source(&id) else {
+            continue;
+        };
+        let (manifest, _) = match fetch_manifest(&source).await {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!(id = %id, source = %source, error = %e.message, "dApp update check failed");
+                continue;
+            }
+        };
+        if manifest.stauri.id != id {
+            continue;
+        }
+        let current = std::fs::read_to_string(entry.path().join("current"))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+        if !version_is_newer(&manifest.version, &current) {
+            continue;
+        }
+        let granted = std::fs::read(entry.path().join(&current).join("manifest.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<DappManifest>(&b).ok())
+            .map(|m| m.stauri.permissions)
+            .unwrap_or_default();
+        let permissions_added = manifest
+            .stauri
+            .permissions
+            .iter()
+            .filter(|p| !granted.contains(p))
+            .cloned()
+            .collect();
+        updates.push(DappUpdate {
+            id,
+            name: manifest.name.clone(),
+            from: current,
+            to: manifest.version.clone(),
+            permissions_added,
+        });
+    }
+    updates.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(updates)
+}
+
+/// Installs the newest version from the plugin's recorded source.
+///
+/// # Errors
+/// `Config` when the plugin has no source or the manifest names another plugin;
+/// otherwise the same errors as [`dapp_install`].
+#[tauri::command]
+pub async fn dapp_update(id: String) -> AppResult<InstalledDapp> {
+    let id = checked_id(&id)?;
+    let source = installed_source(&id)
+        .ok_or_else(|| AppError::config("update: this plugin has no recorded source"))?;
+    let (manifest, bytes) = fetch_manifest(&source).await?;
+    if checked_id(&manifest.stauri.id)? != id {
+        return Err(AppError::config("update: the manifest names another plugin"));
+    }
+    let installed = install_manifest(&source, manifest, bytes).await?;
+    // The cached instance runs the old module: drop it so the next open loads the new one.
+    if let Some(state) = SERVER.get() {
+        if let Ok(mut plugins) = state.plugins.lock() {
+            plugins.remove(&id);
+        }
+    }
+    Ok(installed)
+}
+
+/// Turns a typed address into the manifest URL.
+///
+/// Besides a direct manifest address the field accepts the same shapes as an
+/// external dApp: `https://github.com/owner/repo`, its `releases/latest` page, or a
+/// link to a release asset. All three resolve to the manifest committed at the
+/// repository root, so a publisher does not have to teach users a filename.
+fn resolve_manifest_url(input: &str) -> AppResult<url::Url> {
+    let url = url::Url::parse(input.trim())
+        .map_err(|e| AppError::config(format!("address: {e}")))?;
+    // https everywhere, except the loopback server the tests and `dev-host` use.
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+        return Err(AppError::config("address: https is required"));
+    }
+    if let Some((owner, repo)) = github_repo(&url) {
+        let raw = format!("https://github.com/{owner}/{repo}/raw/HEAD/manifest.json");
+        return url::Url::parse(&raw).map_err(|e| AppError::config(format!("address: {e}")));
+    }
+    Ok(url)
+}
+
+/// `owner/repo` when the address is a GitHub repository or its latest release page.
+fn github_repo(url: &url::Url) -> Option<(String, String)> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    if host != "github.com" && host != "www.github.com" {
+        return None;
+    }
+    let parts: Vec<&str> = url.path().split('/').filter(|p| !p.is_empty()).collect();
+    match parts.len() {
+        2 => Some((parts[0].to_string(), parts[1].to_string())),
+        n if n >= 4 && parts[2] == "releases" && parts[3] == "latest" => {
+            Some((parts[0].to_string(), parts[1].to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether an address installs a plugin rather than opening an external dApp.
+fn is_plugin_address(url: &url::Url) -> bool {
+    looks_like_manifest(url) || github_repo(url).is_some()
+}
+
+/// Whether `candidate` is a later version than `installed`.
+///
+/// Versions are compared numerically part by part; a pre-release suffix is ignored,
+/// and anything that does not parse falls back to "different means newer" so a
+/// publisher cannot get stuck by using an unusual scheme.
+fn version_is_newer(candidate: &str, installed: &str) -> bool {
+    fn parts(v: &str) -> Option<Vec<u64>> {
+        let mut out = Vec::new();
+        for piece in v.trim().split('.') {
+            let digits: String = piece.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.is_empty() {
+                return None;
+            }
+            out.push(digits.parse().ok()?);
+        }
+        Some(out)
+    }
+    match (parts(candidate), parts(installed)) {
+        (Some(a), Some(b)) => a > b,
+        _ => !candidate.trim().is_empty() && candidate.trim() != installed.trim(),
+    }
 }
 
 /// One row of the dApps section: a connected plugin or an external dApp.
@@ -449,7 +670,7 @@ pub fn dapp_list() -> AppResult<Vec<DappEntry>> {
 #[tauri::command]
 pub async fn dapp_add(url: String) -> AppResult<DappEntry> {
     let parsed = url::Url::parse(url.trim()).map_err(|e| AppError::config(format!("address: {e}")))?;
-    if looks_like_manifest(&parsed) {
+    if is_plugin_address(&parsed) {
         let installed = dapp_install(url.trim().to_string()).await?;
         return Ok(DappEntry {
             id: installed.id,
@@ -1019,6 +1240,41 @@ mod tests {
         format!("http://127.0.0.1:{port}")
     }
 
+    /// Serves a map that the test may change between requests.
+    fn serve_shared(files: Arc<Mutex<MapView<String, Vec<u8>>>>) -> String {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let body = files.lock().unwrap().get(&request.url().to_string()).cloned();
+                let _ = match body {
+                    Some(body) => request.respond(Response::from_data(body).with_status_code(200)),
+                    None => request.respond(Response::from_data(b"missing".to_vec()).with_status_code(404)),
+                };
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// A module the sandbox accepts: exported memory and nothing else.
+    fn empty_module() -> Vec<u8> {
+        let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        // memory: one, min one page
+        wasm.extend_from_slice(&[0x05, 0x03, 0x01, 0x00, 0x01]);
+        // export: "memory" as memory 0
+        wasm.extend_from_slice(&[0x07, 0x0a, 0x01, 0x06]);
+        wasm.extend_from_slice(b"memory");
+        wasm.extend_from_slice(&[0x02, 0x00]);
+        wasm
+    }
+
+    fn manifest_version(id: &str, version: &str, wasm_url: &str, wasm_hash: &str, permissions: &str) -> Vec<u8> {
+        format!(
+            r#"{{"name":"{id}","version":"{version}","wasm":[{{"url":"{wasm_url}","hash":"{wasm_hash}"}}],"memory":{{"max_pages":256}},"stauri":{{"id":"{id}","permissions":[{permissions}],"exports":["market_list"]}}}}"#
+        )
+        .into_bytes()
+    }
+
     fn manifest(id: &str, wasm_url: &str, wasm_hash: &str, permissions: &str) -> Vec<u8> {
         format!(
             r#"{{"name":"{id}","version":"0.0.1","wasm":[{{"url":"{wasm_url}","hash":"{wasm_hash}"}}],"memory":{{"max_pages":256}},"stauri":{{"id":"{id}","permissions":[{permissions}],"exports":["market_list"]}}}}"#
@@ -1273,5 +1529,108 @@ mod tests {
     fn an_external_id_is_prefixed_and_stable() {
         let url = url::Url::parse("https://remix.ethereum.org/#code").unwrap();
         assert_eq!(external_id(&url), "ext-remix.ethereum.org");
+    }
+
+    #[test]
+    fn a_repository_address_resolves_to_its_manifest() {
+        for address in [
+            "https://github.com/magnus-redkin/stauri-dapp-notes",
+            "https://github.com/magnus-redkin/stauri-dapp-notes/",
+            "https://github.com/magnus-redkin/stauri-dapp-notes/releases/latest",
+            "https://github.com/magnus-redkin/stauri-dapp-notes/releases/latest/download/notes-manifest.json",
+        ] {
+            let url = resolve_manifest_url(address).unwrap();
+            assert_eq!(
+                url.as_str(),
+                "https://github.com/magnus-redkin/stauri-dapp-notes/raw/HEAD/manifest.json",
+                "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_manifest_address_is_kept() {
+        let address = "https://example.com/dapp/manifest.json";
+        assert_eq!(resolve_manifest_url(address).unwrap().as_str(), address);
+        assert!(is_plugin_address(&url::Url::parse(address).unwrap()));
+    }
+
+    #[test]
+    fn plain_http_is_refused() {
+        assert!(resolve_manifest_url("http://example.com/manifest.json").is_err());
+    }
+
+    #[test]
+    fn an_external_page_is_not_a_plugin() {
+        let url = url::Url::parse("https://remix.ethereum.org/#code").unwrap();
+        assert!(!is_plugin_address(&url));
+        let repo = url::Url::parse("https://github.com/a/b/tree/main").unwrap();
+        assert!(!is_plugin_address(&repo));
+    }
+
+    #[test]
+    fn versions_compare_part_by_part() {
+        assert!(version_is_newer("0.10.0", "0.9.9"));
+        assert!(version_is_newer("1.0.0", "0.99.0"));
+        assert!(!version_is_newer("0.1.0", "0.1.0"));
+        assert!(!version_is_newer("0.1.0", "0.2.0"));
+        assert!(version_is_newer("soon", "0.1.0"));
+        assert!(!version_is_newer("", "0.1.0"));
+    }
+
+    #[tokio::test]
+    async fn an_install_updates_in_place_and_keeps_one_version() {
+        let root = test_data_dir();
+        let module = empty_module();
+        let hash = hex(&Sha256::digest(&module));
+        let module_base = serve(MapView::from([("/module.wasm".to_string(), module)]));
+        let files: Arc<Mutex<MapView<String, Vec<u8>>>> = Arc::new(Mutex::new(MapView::from([(
+            "/manifest.json".to_string(),
+            manifest_version("upd", "0.1.0", &format!("{module_base}/module.wasm"), &hash, ""),
+        )])));
+        let base = serve_shared(files.clone());
+        let address = format!("{base}/manifest.json");
+
+        let installed = dapp_install(address.clone()).await.unwrap();
+        assert_eq!(installed.version, "0.1.0");
+        assert_eq!(installed_source("upd").as_deref(), Some(address.as_str()));
+
+        // The publisher releases 0.2.0 and asks for one more permission.
+        files.lock().unwrap().insert(
+            "/manifest.json".to_string(),
+            manifest_version("upd", "0.2.0", &format!("{module_base}/module.wasm"), &hash, "\"notes\""),
+        );
+        let updates = dapp_check_updates().await.unwrap();
+        let update = updates
+            .into_iter()
+            .find(|u| u.id == "upd")
+            .expect("the newer version is noticed");
+        assert_eq!((update.from.as_str(), update.to.as_str()), ("0.1.0", "0.2.0"));
+        assert_eq!(update.permissions_added, vec!["notes".to_string()]);
+
+        let updated = dapp_update("upd".to_string()).await.unwrap();
+        assert_eq!(updated.version, "0.2.0");
+        let dir = root.join("dapps").join("upd");
+        assert!(dir.join("0.2.0").is_dir());
+        assert!(!dir.join("0.1.0").exists(), "the old version is gone");
+        assert!(dapp_check_updates().await.unwrap().iter().all(|u| u.id != "upd"));
+    }
+
+    #[test]
+    fn an_install_removes_every_other_version() {
+        let dir = std::env::temp_dir().join(format!("stauri-dapp-versions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("0.1.0")).unwrap();
+        std::fs::create_dir_all(dir.join("0.2.0")).unwrap();
+        std::fs::create_dir_all(dir.join(".0.3.0.staging")).unwrap();
+        std::fs::write(dir.join("current"), "0.2.0").unwrap();
+        std::fs::write(dir.join("source"), "https://github.com/a/b").unwrap();
+        remove_other_versions(&dir, "0.2.0");
+        assert!(dir.join("0.2.0").is_dir());
+        assert!(dir.join("current").is_file());
+        assert!(dir.join("source").is_file());
+        assert!(!dir.join("0.1.0").exists());
+        assert!(!dir.join(".0.3.0.staging").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -390,17 +390,3 @@ export {
   isDirectMessage,
 } from './messaging';
 
-export interface MarketCoin {
-  id: string;
-  symbol: string;
-  name: string;
-  image: string;
-  current_price: number;
-  market_cap: number;
-  total_volume: number;
-  price_change_percentage_24h: number | null;
-}
-
-export async function fetchMarketData(): Promise<MarketCoin[]> {
-  return await invoke<MarketCoin[]>('fetch_market_data');
-}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Home, User, MessageCircle, Wallet, Store, Settings, Blocks } from "lucide-svelte";
+  import { Home, User, MessageCircle, Wallet, Settings, Blocks } from "lucide-svelte";
   import { i18n } from '$lib/i18n';
   import { statusState } from '$lib/stores/statusStore.svelte';
 
@@ -28,7 +28,6 @@
     // the join request. It lives in the dApps section instead of taking a place in the main
     // navigation next to what the user already has.
     { id: 'dapps', icon: Blocks, label: 'dApps' },
-    { id: 'market', icon: Store, label: 'Market' },
   ];
 </script>
 

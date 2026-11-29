@@ -129,7 +129,6 @@
   import SettingsMain from "$lib/sections/settings/SettingsMain.svelte";
   import WalletLeft from "$lib/sections/wallet/WalletLeft.svelte";
   import WalletMain from "$lib/sections/wallet/WalletMain.svelte";
-  import MarketMain from "$lib/sections/market/MarketMain.svelte";
   import ChatLeft from "$lib/sections/chat/ChatLeft.svelte";
   import ChatHeaderIcons from "$lib/sections/chat/ChatHeaderIcons.svelte";
   import ChatMain from "$lib/sections/chat/ChatMain.svelte";
@@ -172,7 +171,7 @@
 
   const SECTION_TITLES: Record<string, string> = {
     home: 'Home', profile: 'Profile', chat: 'Chat', wallet: 'All accounts',
-    dapps: 'dApps', market: 'Market', settings: 'Settings',
+    dapps: 'dApps', settings: 'Settings',
   };
   function sectionTitle(id: string): string {
     return SECTION_TITLES[id] ?? '';
@@ -2048,8 +2047,6 @@ onSave={() => {
           <SettingsMain />
         {:else if activeSection === 'wallet'}
    <WalletMain compact={isMobile} />
-        {:else if activeSection === 'market'}
-          <MarketMain />
  {:else if activeSection === 'chat'}
           <ChatMain />
  {:else if activeSection === 'dapps'}

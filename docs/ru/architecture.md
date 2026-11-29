@@ -460,13 +460,10 @@ wallet_sendTransactionWithSignature(chainID, "WalletTransfer", txArgs, sig)
 
 ### 5.6. Market
 
-`market.rs` (Rust) + вкладка «Маркет». С `status-go` не связано:
-`fetch_market_data` делает `reqwest` к CoinGecko, кэширует на 60 секунд,
-возвращает `Vec<MarketCoin>`. Числовые поля — `f64` (CoinGecko отдаёт float),
-`#[serde(default)]` защищает от отсутствия `price_change_percentage_24h`.
-
-Рыночные данные **не идут через `status-go`**: тот умеет их отдавать, но это
-тянет зависимость от `market-proxy` и его кэшей.
+Раздел удалён: Market теперь плагин (`magnus-redkin/stauri-dapp-market`).
+Вместе с вкладкой удалены `market.rs`, `fetch_market_data` и `MarketMain.svelte`.
+CoinGecko опрашивает модуль плагина через хостовую функцию `http_get_json`,
+кэш на 60 секунд остался в песочнице.
 
 ### 5.7. dApp-окна
 
@@ -573,7 +570,7 @@ CSP **настроена**, но не в Tauri, а в SvelteKit — `svelte.conf
 7. Router-сигналы разбирает Rust, а не webview.
 8. dApp-окна изолированы от главного окна.
 9. Rust-команды — единственный способ общаться с ОС и с внешними API.
-10. Market не зависит от `status-go`; его можно отключить, не ломая кошелёк.
+10. Плагин Market не зависит от `status-go`; его можно удалить, не ломая кошелёк.
 11. `libstatus.so` и `libsds.so` — из одного Nix-окружения.
 12. Сеть и режим (mainnet/testnet) задаются **дважды**: конфигом Rust
     (`STAURI_NETWORK`) и флагом `test-networks-enabled?` для `status-go`.

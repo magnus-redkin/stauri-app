@@ -483,14 +483,10 @@ not zero.
 
 ### 5.6. Market
 
-`market.rs` (Rust) + the Market tab. Unrelated to `status-go`:
-`fetch_market_data` does a `reqwest` to CoinGecko, caches for 60 seconds,
-returns `Vec<MarketCoin>`. The numeric fields are `f64` (CoinGecko gives
-floats), and `#[serde(default)]` protects against a missing
-`price_change_percentage_24h`.
-
-Market data does **not** go through `status-go`: it can serve it, but that
-pulls in `market-proxy` and its caches.
+The section is gone: Market is a plugin (`magnus-redkin/stauri-dapp-market`).
+The tab, `market.rs`, `fetch_market_data` and `MarketMain.svelte` were removed
+with it. CoinGecko is queried by the plugin's module through the `http_get_json`
+host function, and the 60-second cache now lives inside the sandbox.
 
 ### 5.7. dApp windows
 
