@@ -1,12 +1,20 @@
 # `.eth` names inside Stauri — plan
 
-Status: not started. This is the plan for registering, renewing and managing
-`*.eth` names in Stauri without a dApp browser.
+Status: implemented for registration; renewal, records and a name manager are
+not.
 
-Today the only name Stauri can register is `<name>.stateofus.eth`, the Status
-username, which is a different registrar paid in SNT/STT. A regular `.eth` name
-is bought through `app.ens.domains` in a browser wallet, and that is exactly the
-flow this plan removes.
+`<name>.stateofus.eth` is the Status username, a different registrar paid in
+SNT/STT. A regular `.eth` name used to be bought through `app.ens.domains` in a
+browser wallet; Stauri now registers one itself, and a dApp plugin
+([`magnus-redkin/stauri-dapp-ens`](https://github.com/magnus-redkin/stauri-dapp-ens))
+can ask for the same purchase through `wallet:ens-register` — see
+`dapp-connect.md` §13.
+
+Implemented: reads through the local forwarder (`available`, `rentPrice`,
+`makeCommitment`, `commitments`, `controllers`, registry owner and resolver), the
+two transactions with the commitment secret kept 0600, the quote, and the request
+queue with the application's confirmation dialog. `ens_eth.rs` builds the
+calldata and sends; `ens_queue.rs` owns the queue and the wait.
 
 ## What already exists
 
@@ -19,23 +27,16 @@ flow this plan removes.
 - **Address validation, password handling, signal waiting** — shared with
   transfers and the Router.
 
-## What is missing
+## What remains
 
-1. **Reads from the chain.** Rust talks to status-go methods only. The ENS
-   registrar needs `available`, `rentPrice` and `makeCommitment`, and later
-   `ownerOf`, `nameExpires` and record getters. None of them exist in the
-   status-go ENS service (it covers `.stateofus.eth` only).
-2. **ABI encoding for dynamic types.** The current calldata builders handle
-   fixed-size words only. `register(string,address,uint256,bytes32,address,bytes[],bool,uint16)`
-   needs a string and a dynamic array.
-3. **The registrar service in Rust**: quote, commit, register, renew.
-4. **Persistent commit state**: the secret and the commitment must survive a
-   restart — the 60-second wait is the contract's, not ours.
-5. **The interface**: search, availability, duration, price, commit → countdown
-   → register, and the list of owned names with their expiry.
-6. **Records**: primary name (reverse record), ETH address (`addr`); text
-   records later.
-7. **Tests and documentation.**
+1. **Renewals** (`ens_eth_renew`): the same `rentPrice` read and one transaction; the
+   quote already reports expiry through the registry's owner and resolver.
+2. **Records**: `setAddr` and the reverse record first, text records after that.
+   Wrapped names are the open question here: the node owner is the NameWrapper, so
+   record changes may have to go through the wrapper — verify before writing code.
+3. **A name manager**: owned names with expiry, renewal and records in one screen.
+4. **A manual mainnet check with a cheap name** — the one step that cannot happen in
+   a test environment.
 
 ## Contracts (mainnet)
 
@@ -80,6 +81,10 @@ it is used.
 The price is read immediately before the transaction is built and is never
 supplied by the webview; the secret is generated and stored on the Rust side in
 the network data directory, next to the RPC secret.
+
+S1–S3 are implemented: reads, ABI helpers verified against `cast` vectors, and the
+registrar in Rust (`ens_eth.rs`). S3's interface arrives as the plugin's own screen
+rather than a section of its own.
 
 **S4 — the interface.** A "Names" section: search with availability, duration
 and price, commit → countdown → register, an explicit gas/fee confirmation, and

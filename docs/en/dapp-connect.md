@@ -49,8 +49,11 @@ Permissions come from the manifest's `stauri.permissions` and are shown at insta
 | `notes_list()` | `notes` | no | the user's notes log |
 | `notes_put({id?, title, body})` | `notes.write` | no | add or edit a note |
 | `notes_remove({id})` | `notes.write` | no | delete a note (tombstone) |
+| `ens_quote({name, years})` | `wallet:ens-register` | no | a `.eth` name's availability, rent and registry state |
+| `ens_register_request({name, years})` | `wallet:ens-register` | always (Stauri's dialog) | queue a purchase; returns its id |
+| `ens_request_status({id})` | `wallet:ens-register` | no | the state of a queued purchase |
 
-v1 implements and exercises only `http_get_json` (Market); the rest arrives as needed. The plugin has no network of its own: `allowed_hosts` stays empty and every request goes through a host function, where the proxy, User-Agent, cache and limits live.
+Implemented and exercised: `http_get_json` (Market), the notes functions (Notes) and the ENS functions (§13); the rest arrives as needed. The plugin has no network of its own: `allowed_hosts` stays empty and every request goes through a host function, where the proxy, User-Agent, cache and limits live.
 
 ## 5. The UI bundle
 
@@ -111,6 +114,7 @@ The spike confirmed it: Extism 1.41 runs on `aarch64-linux-android` — the host
 - UI: served by a loopback server on a random port with a per-session token in the path, a network-less CSP; the bridge is `POST api/call` with `{function, input}`.
 - Address: a manifest URL, or a GitHub repository — `https://github.com/owner/repo`, its `releases/latest` page, or a link to a release asset. All of them resolve to `manifest.json` at the repository root, which the release pipeline updates, so the install link stays short and stable.
 - Updates: the address a plugin was installed from is recorded next to it. `dapp_check_updates` reads that address, compares versions and reports the permissions the new manifest adds; `dapp_update` stages the new module, checks that it instantiates, switches `current` and deletes the previous version immediately. Nothing updates without the user's confirmation.
+- ENS: `wallet:ens-register` and `ens_quote`, `ens_register_request`, `ens_request_status`. The request queue and the confirmation dialog (account, price, password) live in the application; commit and register in `ens_eth.rs`. The plugin is `magnus-redkin/stauri-dapp-ens`, written in Nim (§13).
 - Extism needs rustc 1.96: the project pins it in `rust-toolchain.toml`.
 
 Not yet: an ed25519 manifest signature, a name registry and ENS, dApp windows on Android (desktop only for now), consent prompts for future "dangerous" host functions.
@@ -145,3 +149,63 @@ device. Pull merges the channel history into the local log on the dApps section
 open; push sends a record after `notes_put`/`notes_remove` in the background. Both
 halves are proven by the `tests/integration/notes_*.sh` spikes; `src-tauri/src/notes_sync.rs`
 runs the same chain in the application.
+
+## 13. The ENS plugin: the wallet behind host functions
+
+`.eth` registration is the first case where a dApp needs the wallet, and it sets the
+shape every money-facing plugin will have. The reference implementation is
+[`magnus-redkin/stauri-dapp-ens`](https://github.com/magnus-redkin/stauri-dapp-ens),
+written in Nim.
+
+### The language is not the cost
+
+A plugin never signs and never sees a key: it sends JSON to host functions and reads
+JSON back. The wallet work — quote, commitment, calldata, password, both transactions
+— lives in `src-tauri/src/ens_eth.rs` and `ens_queue.rs` and is shared with Stauri's
+own screens. That is why the Nim plugin costs no more than a Rust one would: the host
+side is the work, and it is the same for any language. The module-side surface is
+three string functions, which the Nim ABI shim already covers.
+
+### Why the request is asynchronous
+
+Host functions run inside a plugin call, synchronously. Waiting there for a password —
+a minute or more, in a dialog the user may never open — would burn fuel, trip the call
+timeout and pin the instance. So the plugin only queues the intent; Stauri shows its
+own dialog with the account, the price and a password field; the plugin polls the
+status:
+
+`awaiting → committing → waiting → registering → done` (with the transaction), or
+`failed` with the reason, or `cancelled`.
+
+The password and the transaction do not cross into the sandbox, and the plugin cannot
+change the account, the value or the destination: the calldata is built next to the
+signing code.
+
+### The `.eth` path
+
+Reads go through the local RPC forwarder (`eth_call`): status-go's ENS service covers
+`.stateofus.eth` only (`ens_ownerOf`, `ens_expireAt`, `ens_addressOf`) and knows
+nothing about `available` or `rentPrice`.
+
+Two transactions from `ETHRegistrarController` v3 on mainnet:
+
+1. `commit(commitment)` — gas only. The secret is kept in
+   `<data>/ens/<chain>-<label>.json` (0600), so an interrupted purchase resumes
+   without a second commit and a second wait.
+2. after `minCommitmentAge`, `register(...)` with the rent as value. Availability and
+   price are read again immediately before sending; a name taken meanwhile stops the
+   transaction before it costs gas.
+
+The quote reports `controller_ok`: when BaseRegistrar does not authorize the controller,
+`register()` reverts inside the contract for every client. The dialog shows it as a
+warning and the plugin blocks the button; it is nobody's wallet problem.
+
+### Limits
+
+- Mainnet only: the addresses are constants, and `.eth` names do not move between
+  networks.
+- Labels follow the purchase script: 3–63 lowercase latin letters, digits or hyphens,
+  no leading or trailing hyphen.
+- `.stateofus.eth` is not part of this plugin: Stauri registers it through its own
+  screen and the Status registrar.
+- Renewals, records and name management are not implemented yet.

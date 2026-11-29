@@ -75,6 +75,9 @@ Payloads are UTF-8 JSON. Request: `{"id","method","params"}`. Reply: `{"id","res
 | `wallet.address` | `wallet` | no | its own subaccount address |
 | `wallet.balance` | `wallet` | no | balance of its **own** subaccount only |
 | `wallet.transfer` | `wallet.spend` | always | transfer; per-transaction and daily limits, optional allowlist |
+| `ens_quote({name, years})` | `wallet:ens-register` | no | availability, rent and registry state of a `.eth` name |
+| `ens_register_request({name, years})` | `wallet:ens-register` | always | queue a `.eth` purchase; the application confirms and signs |
+| `ens_request_status({id})` | `wallet:ens-register` | no | state of a queued purchase |
 | `message.send` | `messages` | always | send a message as the user |
 | `events` (host → guest) | `messages` / `wallet` | at install | `message.received`, `payment.received`, `network.changed`, `lifecycle.suspend/resume` |
 
@@ -85,6 +88,8 @@ Calling a method without its permission is an error. The audit log records metho
 ## 5. Wallet and messages
 
 **Wallet.** The proposal is a separate derived subaccount per dApp (a deterministic path from the profile seed; Stauri keeps the key). The plugin gets the address and balance of its own subaccount, never the key. Receiving funds is just the address and a `payment.received` event. A transfer always shows the user the amount, recipient and dApp name; consent is mandatory; limits and an allowlist cap the damage from a bug or a compromise. The main account is unreachable.
+
+**Implemented today:** `.eth` registration (`wallet:ens-register`, `dapp-connect.md` §13). The plugin names a name and a term; Stauri quotes it, shows the account, the price and a password field, and runs `commit` → wait → `register` itself. The plugin polls the status and sees neither the password nor the transactions it could alter.
 
 **Messages.** Sending happens as the user, with consent and the exact text and recipient shown; the plugin cannot substitute what the user sees. Receiving in v1 is limited to the dApp's own thread (open question §11): the plugin does not read the user's conversations and gets no contact list.
 
