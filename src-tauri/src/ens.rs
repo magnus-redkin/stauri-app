@@ -354,7 +354,7 @@ async fn chat_key(backend: Backend) -> AppResult<String> {
 /// # Errors
 /// `ErrorKind::Backend` when the accounts cannot be listed; `ErrorKind::Config`
 /// when the address is not part of this profile.
-async fn ensure_account_member(backend: Backend, from: &str) -> AppResult<()> {
+pub(crate) async fn ensure_account_member(backend: Backend, from: &str) -> AppResult<()> {
     let accounts = backend.call("accounts_getAccounts", json!([])).await?;
     let list = accounts
         .as_array()

@@ -15,9 +15,13 @@
 //! age) live in the next layer: this module only builds their calldata and
 //! reads the chain.
 
+use crate::appdirs;
+use crate::core::backend::Backend;
 use crate::core::error::{AppError, AppResult};
-use serde::Serialize;
+use crate::router::{is_address, strip_hex_prefix};
+use serde::{Deserialize, Serialize};
 use sha3::{Digest, Keccak256};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -245,6 +249,14 @@ pub fn calldata_owner(node: &[u8; 32]) -> Vec<u8> {
     out
 }
 
+/// `commitments(bytes32)(uint256)` on the controller: the time a commitment
+/// was made, or zero.
+pub fn calldata_commitments(commitment: &[u8; 32]) -> Vec<u8> {
+    let mut out = selector("commitments(bytes32)").to_vec();
+    out.extend(commitment);
+    out
+}
+
 /// `resolver(bytes32)` on the registry.
 pub fn calldata_resolver(node: &[u8; 32]) -> Vec<u8> {
     let mut out = selector("resolver(bytes32)").to_vec();
@@ -438,6 +450,297 @@ pub async fn quote(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote
     })
 }
 
+// ---------- Commit state ----------
+
+/// The secret and commitment, kept between the two transactions.
+///
+/// The controller makes the buyer wait `minCommitmentAge` (a minute on
+/// mainnet), and the secret must be the same in `register` as in `commit`;
+/// losing it after the first transaction costs a second commit and a second
+/// wait. Until the purchase finishes this file is as sensitive as a pending
+/// signature, so it is written 0600 — the same rule the purchase script uses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CommitState {
+    name: String,
+    owner: String,
+    secret: String,
+    commitment: String,
+    duration: u64,
+    chain_id: u64,
+    updated: u64,
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+fn state_dir() -> AppResult<PathBuf> {
+    let base = appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
+    let dir = base.join("ens");
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
+    Ok(dir)
+}
+
+fn load_state_at(dir: &Path, chain_id: u64, label: &str) -> Option<CommitState> {
+    let bytes = std::fs::read(dir.join(format!("{chain_id}-{label}.json"))).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_state_at(dir: &Path, state: &CommitState) -> AppResult<()> {
+    let path = dir.join(format!("{}-{}.json", state.chain_id, state.name));
+    let bytes = serde_json::to_vec_pretty(state)
+        .map_err(|e| AppError::internal(format!("ens state: {e}")))?;
+    std::fs::write(&path, bytes).map_err(|e| AppError::io(format!("{}: {e}", path.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn load_state(chain_id: u64, label: &str) -> Option<CommitState> {
+    load_state_at(&state_dir().ok()?, chain_id, label)
+}
+
+fn save_state(state: &CommitState) -> AppResult<()> {
+    save_state_at(&state_dir()?, state)
+}
+
+fn clear_state(chain_id: u64, label: &str) {
+    if let Ok(dir) = state_dir() {
+        let _ = std::fs::remove_file(dir.join(format!("{chain_id}-{label}.json")));
+    }
+}
+
+/// 32 random bytes for the commitment. Not a key, but while the commitment is
+/// live it registers the name for the chosen owner.
+fn fresh_secret() -> [u8; 32] {
+    let mut secret = [0u8; 32];
+    if getrandom::getrandom(&mut secret).is_err() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        for (i, byte) in secret.iter_mut().enumerate() {
+            *byte = ((now >> (i * 8)) & 0xff) as u8;
+        }
+    }
+    secret
+}
+
+/// A purchase ready for the two transactions.
+#[derive(Debug, Clone)]
+pub struct Purchase {
+    pub registration: Registration,
+    pub commitment: [u8; 32],
+    /// A commitment with this secret is already on chain.
+    pub committed: bool,
+}
+
+// ---------- The two transactions ----------
+
+/// Sends one contract call: build, sign, send.
+///
+/// The password never leaves this function, and the calldata is built here
+/// rather than by a caller, so nothing can redirect the call between building
+/// and signing.
+async fn send_contract_call(
+    chain_id: u64,
+    from: &str,
+    to: &str,
+    value_wei: u128,
+    data: &[u8],
+    password: &str,
+) -> AppResult<String> {
+    if password.is_empty() {
+        return Err(AppError::config("password is required"));
+    }
+    let backend = Backend::new();
+    crate::ens::ensure_account_member(backend, from).await?;
+
+    // 1. Build. `wallet_buildTransaction` takes arbitrary calldata and computes
+    //    nonce and gas, exactly as for a transfer.
+    let args = serde_json::json!({
+        "from": from,
+        "to": to,
+        "value": format!("0x{value_wei:x}"),
+        "data": hex0x(data),
+    });
+    let built = backend
+        .call("wallet_buildTransaction", serde_json::json!([chain_id, args.to_string()]))
+        .await?;
+    let message = built
+        .get("messageToSign")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::backend("backend returned no hash to sign"))?
+        .to_string();
+    let tx_args = built
+        .get("txArgs")
+        .cloned()
+        .ok_or_else(|| AppError::backend("backend returned no transaction arguments"))?;
+
+    // 2. Sign.
+    let signature = backend
+        .call("wallet_signMessage", serde_json::json!([message, from, password]))
+        .await?
+        .as_str()
+        .ok_or_else(|| AppError::backend("backend returned no signature"))?
+        .to_string();
+
+    // 3. Send. The signature goes without `0x`: status-go parses it with
+    //    `hex.DecodeString`, which rejects the prefix.
+    let sent = backend
+        .call(
+            "wallet_sendTransactionWithSignature",
+            serde_json::json!([
+                chain_id,
+                "WalletTransfer",
+                tx_args.to_string(),
+                strip_hex_prefix(&signature)
+            ]),
+        )
+        .await?;
+    let hash = sent.as_str().unwrap_or_default().to_string();
+    if hash.is_empty() {
+        return Err(AppError::backend("backend returned no transaction hash"));
+    }
+    Ok(hash)
+}
+
+/// Prepares a purchase: validates the name, reuses a saved secret when it is
+/// still valid, and computes the commitment.
+///
+/// # Errors
+/// `Config` for an unsupported chain, a bad name, owner or term; `Network` when
+/// the commitment cannot be read.
+pub async fn prepare(chain_id: u64, owner: &str, input: &str, years: u32) -> AppResult<Purchase> {
+    if chain_id != CHAIN_MAINNET {
+        return Err(AppError::config("имена .eth поддерживаются только в mainnet"));
+    }
+    if !is_address(owner) {
+        return Err(AppError::config("invalid wallet address"));
+    }
+    if years == 0 || years > 10 {
+        return Err(AppError::config("срок аренды: от 1 до 10 лет"));
+    }
+    let label = label_of(input)?;
+    let duration = years as u64 * SECONDS_PER_YEAR;
+
+    let saved = load_state(chain_id, &label)
+        .filter(|s| s.owner.eq_ignore_ascii_case(owner) && s.duration == duration)
+        .and_then(|s| {
+            let secret = bytes32_word(&s.secret).ok()?;
+            let commitment = bytes32_word(&s.commitment).ok()?;
+            Some((secret, commitment))
+        });
+    let (secret, saved_commitment) = match saved {
+        Some((secret, commitment)) => (secret, commitment),
+        None => (fresh_secret(), [0u8; 32]),
+    };
+
+    let registration = Registration {
+        label: label.clone(),
+        owner: owner.to_string(),
+        duration,
+        secret,
+        reverse: false,
+    };
+    let commitment = if saved_commitment != [0u8; 32] {
+        saved_commitment
+    } else {
+        let answer = eth_call(chain_id, CONTROLLER, &calldata_make_commitment(&registration)?).await?;
+        let mut commitment = [0u8; 32];
+        commitment.copy_from_slice(first_word(&answer)?);
+        commitment
+    };
+    let committed =
+        saved_commitment != [0u8; 32] && commitment_age(chain_id, &commitment).await? > 0;
+    Ok(Purchase {
+        registration,
+        commitment,
+        committed,
+    })
+}
+
+/// How long ago the commitment was made, in seconds; zero when it is not on chain.
+///
+/// # Errors
+/// `Network` when the controller cannot be read.
+pub async fn commitment_age(chain_id: u64, commitment: &[u8; 32]) -> AppResult<u64> {
+    let answer = eth_call(chain_id, CONTROLLER, &calldata_commitments(commitment)).await?;
+    Ok(decode_u128(&answer)? as u64)
+}
+
+/// Sends `commit(commitment)` and remembers the secret.
+///
+/// # Errors
+/// `Config`/`Backend` from the send; `Io` when the state cannot be written.
+pub async fn commit(chain_id: u64, purchase: &Purchase, password: &str) -> AppResult<String> {
+    let data = calldata_commit(&purchase.commitment);
+    let hash = send_contract_call(
+        chain_id,
+        &purchase.registration.owner,
+        CONTROLLER,
+        0,
+        &data,
+        password,
+    )
+    .await?;
+    save_state(&CommitState {
+        name: purchase.registration.label.clone(),
+        owner: purchase.registration.owner.clone(),
+        secret: hex0x(&purchase.registration.secret),
+        commitment: hex0x(&purchase.commitment),
+        duration: purchase.registration.duration,
+        chain_id,
+        updated: now_secs(),
+    })?;
+    Ok(hash)
+}
+
+/// Sends `register(...)` with the rent as value.
+///
+/// The price and availability are read again immediately before the
+/// transaction: the wait between the two steps is a minute at least, and the
+/// name may be taken meanwhile. Nothing is sent when the name is gone.
+///
+/// # Errors
+/// `Config` when the name is taken; `Network` when the reads fail; `Backend`
+/// from the send.
+pub async fn register(chain_id: u64, purchase: &Purchase, password: &str) -> AppResult<String> {
+    let label = &purchase.registration.label;
+    let available =
+        decode_bool(&eth_call(chain_id, CONTROLLER, &calldata_available(label)).await?)?;
+    if !available {
+        return Err(AppError::config("имя занято — register не отправлен"));
+    }
+    let (base, premium) = decode_pair(
+        &eth_call(
+            chain_id,
+            CONTROLLER,
+            &calldata_rent_price(label, purchase.registration.duration),
+        )
+        .await?,
+    )?;
+    let rent = base + premium;
+    let data = calldata_register(&purchase.registration)?;
+    let hash = send_contract_call(
+        chain_id,
+        &purchase.registration.owner,
+        CONTROLLER,
+        rent,
+        &data,
+        password,
+    )
+    .await?;
+    clear_state(chain_id, label);
+    Ok(hash)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +854,47 @@ mod tests {
         assert_eq!(address, "0x000000000000000000000000000000000000dead");
         assert!(decode_u128(&[0u8; 16]).is_err());
         assert!(decode_pair(&[0u8; 40]).is_err());
+    }
+
+    #[test]
+    fn commitments_matches_cast() {
+        assert_eq!(
+            hex(&calldata_commitments(&[0x33; 32])),
+            format!("839df945{}", "33".repeat(32))
+        );
+    }
+
+    #[test]
+    fn the_commitment_state_round_trips_and_stays_private() {
+        let dir = std::env::temp_dir().join(format!("stauri-ens-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = CommitState {
+            name: "stauri".into(),
+            owner: "0x000000000000000000000000000000000000dEaD".into(),
+            secret: format!("0x{}", "11".repeat(32)),
+            commitment: format!("0x{}", "22".repeat(32)),
+            duration: SECONDS_PER_YEAR,
+            chain_id: 1,
+            updated: 7,
+        };
+        save_state_at(&dir, &state).unwrap();
+        let loaded = load_state_at(&dir, 1, "stauri").expect("state is there");
+        assert_eq!(loaded.secret, state.secret);
+        assert_eq!(loaded.commitment, state.commitment);
+        assert_eq!(loaded.duration, SECONDS_PER_YEAR);
+        assert!(load_state_at(&dir, 1, "other").is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("1-stauri.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "the secret file must stay private");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
