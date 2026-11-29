@@ -531,5 +531,14 @@
   "Install the update?": "Install the update?",
   "Install the update": "Install the update",
   "Updating…": "Updating…",
-  "Update to": "Update to"
+  "Update to": "Update to",
+  "A dApp asks to register a name": "A dApp asks to register a name",
+  "years": "years",
+  "Price": "Price",
+  "Account": "Account",
+  "Confirm purchase": "Confirm purchase",
+  "This name is taken": "This name is taken",
+  "The registrar does not authorize the controller: register() is rejected by the contract.": "The registrar does not authorize the controller: register() is rejected by the contract.",
+  "Failed to check the name": "Failed to check the name",
+  "Checking the price…": "Checking the price…"
 }

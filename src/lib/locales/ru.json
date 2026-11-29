@@ -531,5 +531,14 @@
   "Install the update?": "Установить обновление?",
   "Install the update": "Установить обновление",
   "Updating…": "Обновление…",
-  "Update to": "Обновить до"
+  "Update to": "Обновить до",
+  "A dApp asks to register a name": "dApp просит зарегистрировать имя",
+  "years": "лет",
+  "Price": "Цена",
+  "Account": "Аккаунт",
+  "Confirm purchase": "Подтвердить покупку",
+  "This name is taken": "Имя занято",
+  "The registrar does not authorize the controller: register() is rejected by the contract.": "Регистратор не авторизует контроллер: register() отвергается контрактом.",
+  "Failed to check the name": "Не удалось проверить имя",
+  "Checking the price…": "Проверка цены…"
 }

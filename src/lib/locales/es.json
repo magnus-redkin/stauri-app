@@ -531,5 +531,14 @@
   "Install the update?": "¿Instalar la actualización?",
   "Install the update": "Instalar la actualización",
   "Updating…": "Actualizando…",
-  "Update to": "Actualizar a"
+  "Update to": "Actualizar a",
+  "A dApp asks to register a name": "Una dApp pide registrar un nombre",
+  "years": "años",
+  "Price": "Precio",
+  "Account": "Cuenta",
+  "Confirm purchase": "Confirmar compra",
+  "This name is taken": "El nombre está ocupado",
+  "The registrar does not authorize the controller: register() is rejected by the contract.": "El registrador no autoriza el controlador: register() es rechazado por el contrato.",
+  "Failed to check the name": "No se pudo comprobar el nombre",
+  "Checking the price…": "Comprobando el precio…"
 }

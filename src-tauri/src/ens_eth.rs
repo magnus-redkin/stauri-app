@@ -346,12 +346,16 @@ fn unhex(value: &str) -> AppResult<Vec<u8>> {
         .collect()
 }
 
-/// One `eth_call` through the local forwarder.
+/// One `eth_call` through the local forwarder, blocking.
+///
+/// Host functions of the sandbox are synchronous — they run inside a plugin
+/// call — so the blocking client is the one they use; the async wrapper is for
+/// commands and the purchase task.
 ///
 /// # Errors
 /// `Config` when the forwarder has not started, `Network` for a transport
 /// failure, an RPC error or an undecodable answer.
-pub async fn eth_call(chain_id: u64, to: &str, data: &[u8]) -> AppResult<Vec<u8>> {
+pub fn eth_call_sync(chain_id: u64, to: &str, data: &[u8]) -> AppResult<Vec<u8>> {
     let (port, secret) = PROXY
         .get()
         .ok_or_else(|| AppError::config("RPC-форвардер ещё не запущен"))?;
@@ -362,20 +366,17 @@ pub async fn eth_call(chain_id: u64, to: &str, data: &[u8]) -> AppResult<Vec<u8>
         "method": "eth_call",
         "params": [{"to": to, "data": hex0x(data)}, "latest"],
     });
-    let client = reqwest::Client::builder()
+    let client = reqwest::blocking::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| AppError::network(format!("RPC-клиент: {e}")))?;
-    let response = client
+    let answer: serde_json::Value = client
         .post(&url)
         .json(&body)
         .send()
-        .await
-        .map_err(|e| AppError::network(format!("eth_call: {e}")))?;
-    let answer: serde_json::Value = response
+        .map_err(|e| AppError::network(format!("eth_call: {e}")))?
         .json()
-        .await
         .map_err(|e| AppError::network(format!("eth_call: ответ не JSON: {e}")))?;
     if let Some(error) = answer.get("error") {
         return Err(AppError::network(format!("eth_call: {error}")));
@@ -385,6 +386,18 @@ pub async fn eth_call(chain_id: u64, to: &str, data: &[u8]) -> AppResult<Vec<u8>
         .and_then(|r| r.as_str())
         .ok_or_else(|| AppError::network("eth_call: пустой результат"))?;
     unhex(result)
+}
+
+/// The async form: the blocking call runs on the pool, never on the runtime thread.
+///
+/// # Errors
+/// As [`eth_call_sync`], plus `Internal` when the blocking task panics.
+pub async fn eth_call(chain_id: u64, to: &str, data: &[u8]) -> AppResult<Vec<u8>> {
+    let to = to.to_string();
+    let data = data.to_vec();
+    tokio::task::spawn_blocking(move || eth_call_sync(chain_id, &to, &data))
+        .await
+        .map_err(|e| AppError::internal(format!("eth_call: {e}")))?
 }
 
 /// What one quote says about a name.
@@ -410,7 +423,7 @@ pub struct EthQuote {
 /// # Errors
 /// `Config` on an unsupported chain or a bad name; `Network` when a read fails.
 /// Nothing here needs a password or a key.
-pub async fn quote(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote> {
+pub fn quote_sync(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote> {
     if chain_id != CHAIN_MAINNET {
         return Err(AppError::config(
             "имена .eth поддерживаются только в mainnet",
@@ -423,21 +436,23 @@ pub async fn quote(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote
     let duration = years as u64 * SECONDS_PER_YEAR;
     let node = node_for(&label);
 
-    let available = decode_bool(
-        &eth_call(chain_id, CONTROLLER, &calldata_available(&label)).await?,
-    )?;
-    let (base, premium) = decode_pair(
-        &eth_call(chain_id, CONTROLLER, &calldata_rent_price(&label, duration)).await?,
-    )?;
-    let controller_ok = decode_bool(
-        &eth_call(chain_id, REGISTRAR, &calldata_controllers(CONTROLLER)?).await?,
-    )?;
-    let min_age = decode_u128(
-        &eth_call(chain_id, CONTROLLER, &calldata_min_commitment_age()).await?,
-    )? as u64;
-    let owner = decode_address(&eth_call(chain_id, REGISTRY, &calldata_owner(&node)).await?)?;
+    let available =
+        decode_bool(&eth_call_sync(chain_id, CONTROLLER, &calldata_available(&label))?)?;
+    let (base, premium) = decode_pair(&eth_call_sync(
+        chain_id,
+        CONTROLLER,
+        &calldata_rent_price(&label, duration),
+    )?)?;
+    let controller_ok =
+        decode_bool(&eth_call_sync(chain_id, REGISTRAR, &calldata_controllers(CONTROLLER)?)?)?;
+    let min_age = decode_u128(&eth_call_sync(
+        chain_id,
+        CONTROLLER,
+        &calldata_min_commitment_age(),
+    )?)? as u64;
+    let owner = decode_address(&eth_call_sync(chain_id, REGISTRY, &calldata_owner(&node))?)?;
     let resolver =
-        decode_address(&eth_call(chain_id, REGISTRY, &calldata_resolver(&node)).await?)?;
+        decode_address(&eth_call_sync(chain_id, REGISTRY, &calldata_resolver(&node))?)?;
 
     Ok(EthQuote {
         available,
@@ -448,6 +463,17 @@ pub async fn quote(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote
         owner,
         resolver,
     })
+}
+
+/// The async form of [`quote_sync`], for commands.
+///
+/// # Errors
+/// As [`quote_sync`].
+pub async fn quote(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote> {
+    let input = input.to_string();
+    tokio::task::spawn_blocking(move || quote_sync(chain_id, &input, years))
+        .await
+        .map_err(|e| AppError::internal(format!("quote: {e}")))?
 }
 
 // ---------- Commit state ----------

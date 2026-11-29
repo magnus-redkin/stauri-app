@@ -62,6 +62,7 @@ mod dapp;
 mod dapps;
 mod ens;
 mod ens_eth;
+mod ens_queue;
 mod env;
 mod invite;
 mod logging;
@@ -166,6 +167,11 @@ pub fn run() {
             dapps::dapp_check_updates,
             dapps::dapp_update,
             notes_sync::notes_sync_command,
+            ens_queue::ens_requests,
+            ens_queue::ens_request_status,
+            ens_queue::ens_confirm_request,
+            ens_queue::ens_cancel_request,
+            ens_queue::get_ens_eth_quote,
             core::seed::fetch_seed_phrase,
             core::seed::seed_word,
             core::seed::seed_challenge,

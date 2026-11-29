@@ -531,5 +531,14 @@
   "Install the update?": "安装更新吗？",
   "Install the update": "安装更新",
   "Updating…": "正在更新…",
-  "Update to": "更新到"
+  "Update to": "更新到",
+  "A dApp asks to register a name": "dApp 请求注册名称",
+  "years": "年",
+  "Price": "价格",
+  "Account": "账户",
+  "Confirm purchase": "确认购买",
+  "This name is taken": "名称已被占用",
+  "The registrar does not authorize the controller: register() is rejected by the contract.": "注册商未授权控制器：register() 会被合约拒绝。",
+  "Failed to check the name": "无法检查名称",
+  "Checking the price…": "正在检查价格…"
 }

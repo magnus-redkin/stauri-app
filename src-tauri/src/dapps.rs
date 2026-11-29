@@ -18,6 +18,7 @@ use crate::appdirs;
 use crate::core::error::{AppError, AppResult};
 use extism::{host_fn, Error, Manifest as WasmManifest, Plugin, PluginBuilder, UserData, ValType, Wasm};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
@@ -978,8 +979,29 @@ fn build_plugin_at(
             "notes_remove",
             [ValType::I64],
             [ValType::I64],
-            UserData::new(host_state),
+            UserData::new(host_state.clone()),
             notes_remove,
+        )
+        .with_function(
+            "ens_quote",
+            [ValType::I64],
+            [ValType::I64],
+            UserData::new(host_state.clone()),
+            ens_quote,
+        )
+        .with_function(
+            "ens_register_request",
+            [ValType::I64],
+            [ValType::I64],
+            UserData::new(host_state.clone()),
+            ens_register_request,
+        )
+        .with_function(
+            "ens_request_status",
+            [ValType::I64],
+            [ValType::I64],
+            UserData::new(host_state),
+            ens_request_status,
         )
         .build()
         .map_err(|e| AppError::internal(format!("dApp sandbox: {e}")))
@@ -1007,6 +1029,9 @@ impl HostState {
 
 /// Permission to read the notes log.
 const PERM_NOTES: &str = "notes";
+/// Permission to ask for an ENS purchase: the sandbox names the intent, the
+/// application confirms and signs.
+const PERM_ENS: &str = crate::ens_queue::PERMISSION;
 /// Permission to add, edit and delete notes.
 const PERM_NOTES_WRITE: &str = "notes.write";
 
@@ -1159,6 +1184,65 @@ host_fn!(notes_remove(user_data: HostState; input: String) -> String {
     let state = user_data.get()?;
     let snapshot = state.lock().unwrap().clone();
     notes_dispatch(&snapshot, "remove", &input).map_err(Error::msg)
+});
+
+host_fn!(ens_quote(user_data: HostState; input: String) -> String {
+    let state = user_data.get()?;
+    let allowed = state.lock().unwrap().allows(PERM_ENS);
+    if !allowed {
+        return Err(Error::msg(format!(
+            "ens: permission {PERM_ENS} is not granted to this dApp"
+        )));
+    }
+    let parsed: Value = serde_json::from_str(&input)
+        .map_err(|e| Error::msg(format!("ens_quote: {e}")))?;
+    let name = parsed
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| Error::msg("ens_quote: name is required"))?;
+    let years = parsed.get("years").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+    let quote = crate::ens_eth::quote_sync(crate::ens_queue::CHAIN, name, years)
+        .map_err(|e| Error::msg(e.message))?;
+    serde_json::to_string(&quote).map_err(Error::from)
+});
+
+host_fn!(ens_register_request(user_data: HostState; input: String) -> String {
+    let state = user_data.get()?;
+    let allowed = state.lock().unwrap().allows(PERM_ENS);
+    if !allowed {
+        return Err(Error::msg(format!(
+            "ens: permission {PERM_ENS} is not granted to this dApp"
+        )));
+    }
+    let parsed: Value = serde_json::from_str(&input)
+        .map_err(|e| Error::msg(format!("ens_register_request: {e}")))?;
+    let name = parsed
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| Error::msg("ens_register_request: name is required"))?;
+    let years = parsed.get("years").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+    let id = crate::ens_queue::create(name, years).map_err(|e| Error::msg(e.message))?;
+    Ok(serde_json::json!({ "id": id }).to_string())
+});
+
+host_fn!(ens_request_status(user_data: HostState; input: String) -> String {
+    let state = user_data.get()?;
+    let allowed = state.lock().unwrap().allows(PERM_ENS);
+    if !allowed {
+        return Err(Error::msg(format!(
+            "ens: permission {PERM_ENS} is not granted to this dApp"
+        )));
+    }
+    let parsed: Value = serde_json::from_str(&input)
+        .map_err(|e| Error::msg(format!("ens_request_status: {e}")))?;
+    let id = parsed
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| Error::msg("ens_request_status: id is required"))?;
+    match crate::ens_queue::status(id) {
+        Some(view) => serde_json::to_string(&view).map_err(Error::from),
+        None => Err(Error::msg("ens_request_status: unknown request")),
+    }
 });
 
 /// Synchronous fetch for the host function: it runs inside a plugin call, which is not

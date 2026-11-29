@@ -208,4 +208,11 @@ export const PLUGIN_EXAMPLES: { id: string; icon: string; title: string; sub: st
     sub: 'Plugin: a notebook written in Nim — list, search and an editor',
     url: 'https://github.com/magnus-redkin/stauri-dapp-notes',
   },
+  {
+    id: 'ens',
+    icon: '◎',
+    title: 'ENS',
+    sub: 'Plugin: register a .eth name — quote, then confirm in Stauri',
+    url: 'https://github.com/magnus-redkin/stauri-dapp-ens',
+  },
 ];

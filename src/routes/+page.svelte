@@ -135,6 +135,7 @@
   import DappsLeft from "$lib/sections/dapps/DappsLeft.svelte";
   import { pluginsState, closeDapp } from '$lib/stores/pluginsStore.svelte';
   import DappsMain from "$lib/sections/dapps/DappsMain.svelte";
+  import EnsRequestDialog from "$lib/components/EnsRequestDialog.svelte";
   import SectionPane from "$lib/sections/layout/SectionPane.svelte";
   import MobileShell from "$lib/sections/layout/MobileShell.svelte";
 
@@ -2226,4 +2227,7 @@ onSave={() => {
     </div>
     {/if}
   {/if}
+
+  <!-- A dApp may ask for an .eth purchase from any section; the dialog is global. -->
+  <EnsRequestDialog />
 </div>
