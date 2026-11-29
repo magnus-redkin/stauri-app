@@ -6,6 +6,7 @@
       "nsis"
     ],
     "resources": {
+      "binaries/libstatus.dll": "libstatus.dll",
       "binaries/libsds.dll": "libsds.dll"
     }
   },
