@@ -44,6 +44,10 @@ const MAX_PENDING: usize = 5;
 /// Builds the plugin; registered once in `lib.rs`.
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("stauri-wallet")
+        .setup(|_app, _api| {
+            tracing::info!("wallet provider bridge ready (dapp wallet_request)");
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![wallet_request])
         .build()
 }

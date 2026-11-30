@@ -80,12 +80,34 @@ const PROVIDER_JS: &str = r#"
   function emit(name, payload) {
     (listeners.get(name) || []).forEach(function (fn) { try { fn(payload); } catch (e) {} });
   }
+  var connected = false;
+  function legacySend(payload, callback) {
+    var p;
+    if (typeof payload === 'string') {
+      p = provider.request({ method: payload, params: arguments[1] });
+    } else {
+      p = provider.request({ method: payload.method, params: payload.params }).then(function (result) {
+        return { id: payload.id, jsonrpc: '2.0', result: result };
+      });
+    }
+    if (typeof callback === 'function') {
+      p.then(function (r) { callback(null, r); }, function (e) { callback(e); });
+      return undefined;
+    }
+    return p;
+  }
   var provider = {
     isStauri: true,
+    // dApps that predate EIP-1193 call these; Remix is one of them.
+    enable: function () { return provider.request({ method: 'eth_requestAccounts' }); },
+    send: legacySend,
+    sendAsync: function (payload, callback) { legacySend(payload, callback); },
+    isConnected: function () { return connected; },
     request: function (args) {
       return invoke(args.method, args.params).then(function (result) {
         // A wallet reports the newly granted account to the page that asked for it.
         if (args.method === 'eth_requestAccounts' && result && result.length) {
+          connected = true;
           emit('accountsChanged', result);
           invoke('eth_chainId').then(function (chainId) {
             emit('connect', { chainId: chainId });
@@ -178,8 +200,18 @@ pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> 
         .local(false)
         .remote(origin_pattern.clone())
         .permission(crate::wallet_provider::PERMISSION);
-    if let Err(e) = app.add_capability(capability) {
-        tracing::warn!(label = %label, error = %e, "dApp wallet capability was not granted");
+    match app.add_capability(capability) {
+        Ok(()) => tracing::info!(
+            label = %label,
+            origin = %origin_pattern,
+            "dApp wallet capability granted"
+        ),
+        Err(e) => tracing::warn!(
+            label = %label,
+            origin = %origin_pattern,
+            error = %e,
+            "dApp wallet capability was not granted"
+        ),
     }
 
     let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
