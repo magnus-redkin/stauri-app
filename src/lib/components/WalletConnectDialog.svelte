@@ -11,7 +11,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { formatError } from '$lib/utils/errors';
-  import { warn } from '$lib/utils/log';
+  import { info, warn } from '$lib/utils/log';
   import { walletState } from '$lib/stores/walletStore.svelte';
 
   interface PendingRequest {
@@ -37,6 +37,7 @@
     try {
       const list = await invoke<PendingRequest[]>('wallet_pending');
       if (list.length > 0) {
+        info('[wallet] pending requests:', list.length, list[0]?.origin);
         request = list[0];
         error = '';
         account = account || walletState.address || walletState.addresses[0] || '';

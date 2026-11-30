@@ -323,6 +323,13 @@ pub fn wallet_pending<R: Runtime>(window: WebviewWindow<R>) -> Vec<PendingView> 
         })
         .collect();
     view.sort_by_key(|p| p.created_at);
+    if !view.is_empty() {
+        tracing::info!(
+            count = view.len(),
+            ids = %view.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(","),
+            "wallet pending requests served to the dialog"
+        );
+    }
     view
 }
 
