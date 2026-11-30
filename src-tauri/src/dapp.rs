@@ -87,12 +87,28 @@ const PROVIDER_JS: &str = r#"
       return realFetch.apply(this, arguments);
     };
   })(window.fetch);
+  var reported = false;
+  function report(e) {
+    if (reported) return;
+    reported = true;
+    var detail = String(e && (e.message || e));
+    try {
+      alert('Stauri wallet: ' + detail +
+        '\n__TAURI_INTERNALS__=' + (typeof window.__TAURI_INTERNALS__) +
+        ' invoke=' + (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke) +
+        ' ipc=' + (typeof window.ipc) +
+        ' messageHandlers=' + (typeof window.webkit));
+    } catch (_) {}
+  }
   function invoke(method, params) {
-    return window.__TAURI_INTERNALS__
-      .invoke('plugin:stauri-wallet|wallet_request', {
-        request: JSON.stringify({ method: method, params: params || [] }),
+    return Promise.resolve()
+      .then(function () {
+        return window.__TAURI_INTERNALS__.invoke('plugin:stauri-wallet|wallet_request', {
+          request: JSON.stringify({ method: method, params: params || [] }),
+        });
       })
-      .then(function (raw) { return JSON.parse(raw); });
+      .then(function (raw) { return JSON.parse(raw); })
+      .catch(function (e) { report(e); throw e; });
   }
   function emit(name, payload) {
     (listeners.get(name) || []).forEach(function (fn) { try { fn(payload); } catch (e) {} });
@@ -220,7 +236,9 @@ pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> 
     // the one recorded when the window was opened.
     let capability = CapabilityBuilder::new(format!("dapp-wallet-{label}"))
         .window(label.clone())
-        .local(false)
+        // Tauri classifies the IPC URL as local on some platforms; the window is
+        // a foreign page either way, and `wallet_request` checks the origin.
+        .local(true)
         .remote(origin_pattern.clone())
         .remote("http://ipc.localhost/*".into())
         .remote("ipc://localhost/*".into())
