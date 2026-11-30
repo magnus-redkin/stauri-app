@@ -92,7 +92,17 @@ const PROVIDER_JS: &str = r#"
       .invoke('plugin:stauri-wallet|wallet_request', {
         request: JSON.stringify({ method: method, params: params || [] }),
       })
-      .then(function (raw) { return JSON.parse(raw); });
+      .then(function (raw) {
+        var result = JSON.parse(raw);
+        // A structured JSON-RPC error from the host: reject with the code, as
+        // EIP-1193 expects, so the dApp can branch instead of retrying blindly.
+        if (result && result.error) {
+          var error = new Error(result.error.message || 'wallet error');
+          error.code = result.error.code;
+          throw error;
+        }
+        return result;
+      });
   }
   function emit(name, payload) {
     (listeners.get(name) || []).forEach(function (fn) { try { fn(payload); } catch (e) {} });
@@ -124,11 +134,13 @@ const PROVIDER_JS: &str = r#"
       return invoke(args.method, args.params).then(function (result) {
         // A wallet reports the newly granted account to the page that asked for it.
         if (args.method === 'eth_requestAccounts' && result && result.length) {
-          connected = true;
-          emit('accountsChanged', result);
-          invoke('eth_chainId').then(function (chainId) {
-            emit('connect', { chainId: chainId });
-          }).catch(function () {});
+          var joined = result.join(',');
+          if (!connected || joined !== connected) {
+            connected = joined;
+            // Deferred: a synchronous event inside the request re-enters the dApp's
+            // connector before its promise resolves, which makes it request again.
+            setTimeout(function () { emit('accountsChanged', result); }, 0);
+          }
         }
         return result;
       });

@@ -267,12 +267,18 @@ async fn wallet_request<R: Runtime>(
         );
         return Err("wallet_request: this page is not allowed here".into());
     }
-    tracing::info!(
-        label = window.label(),
-        origin = %origin,
-        method,
-        "dApp wallet request"
-    );
+    // dApps poll `eth_chainId` and `eth_accounts` continuously; at info level that
+    // floods the log and hides the calls that matter.
+    if matches!(method, "eth_chainId" | "eth_accounts" | "net_version") {
+        tracing::debug!(label = window.label(), method, "dApp wallet poll");
+    } else {
+        tracing::info!(
+            label = window.label(),
+            origin = %origin,
+            method,
+            "dApp wallet request"
+        );
+    }
 
     match method {
         "eth_chainId" => {
@@ -329,17 +335,28 @@ async fn wallet_request<R: Runtime>(
                         active,
                         "wallet_switchEthereumChain: another chain was requested"
                     );
-                    Err(format!(
-                        "wallet_switchEthereumChain: chain {chain} is not active; \
-                         Stauri is on chain {active} and switches networks in Settings"
-                    ))
+                    // A structured JSON-RPC error, not a plain string: dApps branch
+                    // on the code, and an unstructured rejection makes them retry in
+                    // a loop instead of telling the user.
+                    Ok(serde_json::json!({
+                        "error": {
+                            "code": 4902,
+                            "message": format!(
+                                "chain {chain} is not active; Stauri is on chain {active}                                  and switches networks in Settings"
+                            ),
+                        }
+                    })
+                    .to_string())
                 }
                 None => Err("wallet_switchEthereumChain: chainId is required".into()),
             }
         }
         other => {
             tracing::warn!(method = other, origin = %origin, "wallet_request: method is not implemented");
-            Err(format!("wallet_request: {other} is not implemented yet"))
+            Ok(serde_json::json!({
+                "error": { "code": 4200, "message": format!("{other} is not supported yet") }
+            })
+            .to_string())
         }
     }
 }
