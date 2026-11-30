@@ -44,13 +44,7 @@ const MAX_PENDING: usize = 5;
 /// Builds the plugin; registered once in `lib.rs`.
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("stauri-wallet")
-        .invoke_handler(tauri::generate_handler![
-            wallet_request,
-            wallet_pending,
-            wallet_answer,
-            wallet_consents,
-            wallet_forget,
-        ])
+        .invoke_handler(tauri::generate_handler![wallet_request])
         .build()
 }
 
@@ -253,8 +247,9 @@ async fn wallet_request<R: Runtime>(
             Some(consent) => serde_json::json!([consent.address]).to_string(),
             None => "[]".to_string(),
         }),
-        // Not approved: queue the request and wait for the dialog.
-        "eth_requestAccounts" => {
+        // Not approved: queue the request and wait for the dialog. Some dApps ask
+        // for the permission object first; the consent is the same one.
+        "eth_requestAccounts" | "wallet_requestPermissions" => {
             if let Some(consent) = consent_for(&origin) {
                 return Ok(serde_json::json!([consent.address]).to_string());
             }
@@ -263,7 +258,11 @@ async fn wallet_request<R: Runtime>(
                 Some(address) => {
                     remember(&origin, &address).map_err(|e| e.message)?;
                     tracing::info!(origin = %origin, address = %address, "dApp connected");
-                    Ok(serde_json::json!([address]).to_string())
+                    if method == "wallet_requestPermissions" {
+                        Ok(serde_json::json!([{ "parentCapability": "eth_accounts" }]).to_string())
+                    } else {
+                        Ok(serde_json::json!([address]).to_string())
+                    }
                 }
                 None => Err("wallet_request: the user declined the connection".into()),
             }
@@ -276,7 +275,7 @@ async fn wallet_request<R: Runtime>(
 
 /// Requests waiting for the user, oldest first.
 #[tauri::command]
-fn wallet_pending<R: Runtime>(window: WebviewWindow<R>) -> Vec<PendingView> {
+pub fn wallet_pending<R: Runtime>(window: WebviewWindow<R>) -> Vec<PendingView> {
     if window.label() != MAIN_LABEL {
         return Vec::new();
     }
@@ -300,7 +299,7 @@ fn wallet_pending<R: Runtime>(window: WebviewWindow<R>) -> Vec<PendingView> {
 /// # Errors
 /// `Config` when the caller is not the application's window or the request is gone.
 #[tauri::command]
-fn wallet_answer<R: Runtime>(
+pub fn wallet_answer<R: Runtime>(
     window: WebviewWindow<R>,
     id: String,
     address: Option<String>,
@@ -328,7 +327,7 @@ pub struct ConsentView {
 
 /// Every approved dApp.
 #[tauri::command]
-fn wallet_consents<R: Runtime>(window: WebviewWindow<R>) -> Vec<ConsentView> {
+pub fn wallet_consents<R: Runtime>(window: WebviewWindow<R>) -> Vec<ConsentView> {
     if window.label() != MAIN_LABEL {
         return Vec::new();
     }
@@ -349,7 +348,7 @@ fn wallet_consents<R: Runtime>(window: WebviewWindow<R>) -> Vec<ConsentView> {
 /// # Errors
 /// `Config` when the caller is not the application's window.
 #[tauri::command]
-fn wallet_forget<R: Runtime>(window: WebviewWindow<R>, origin: String) -> Result<(), String> {
+pub fn wallet_forget<R: Runtime>(window: WebviewWindow<R>, origin: String) -> Result<(), String> {
     if window.label() != MAIN_LABEL {
         return Err("wallet_forget: only the application window may revoke".into());
     }

@@ -11,6 +11,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { formatError } from '$lib/utils/errors';
+  import { warn } from '$lib/utils/log';
   import { walletState } from '$lib/stores/walletStore.svelte';
 
   interface PendingRequest {
@@ -40,8 +41,10 @@
         error = '';
         account = account || walletState.address || walletState.addresses[0] || '';
       }
-    } catch {
-      // The backend is not up yet; the next tick tries again.
+    } catch (e) {
+      // Logged, not silent: a wrong command name here once meant the dialog never
+      // appeared and the page waited until the request expired.
+      warn('[wallet] pending poll failed:', e);
     }
   }
 
