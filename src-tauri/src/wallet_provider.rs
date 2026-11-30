@@ -44,6 +44,28 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 /// Requests kept at once; a page that floods the queue gets no more.
 const MAX_PENDING: usize = 5;
 
+/// Methods answered by forwarding to the chain, read-only.
+///
+/// Nothing that signs, sends or changes state: a dApp that wants those asks for
+/// them explicitly and gets a consent dialog. `eth_accounts`, `eth_chainId` and
+/// `eth_requestAccounts` are answered by this module, not forwarded.
+const READ_ONLY: &[&str] = &[
+    "eth_blockNumber",
+    "eth_call",
+    "eth_estimateGas",
+    "eth_gasPrice",
+    "eth_getBalance",
+    "eth_getBlockByHash",
+    "eth_getBlockByNumber",
+    "eth_getCode",
+    "eth_getLogs",
+    "eth_getStorageAt",
+    "eth_getTransactionByHash",
+    "eth_getTransactionCount",
+    "eth_getTransactionReceipt",
+    "eth_maxPriorityFeePerGas",
+];
+
 /// Builds the plugin; registered once in `lib.rs`.
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("stauri-wallet")
@@ -356,6 +378,28 @@ async fn wallet_request<R: Runtime>(
                     .to_string())
                 }
                 None => Err("wallet_switchEthereumChain: chainId is required".into()),
+            }
+        }
+        // Read-only: forwarded to the chain through the application's RPC
+        // forwarder, which is where the proxy, the provider and the network live.
+        forwarded if READ_ONLY.contains(&forwarded) => {
+            let params = parsed
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            let chain = crate::config::load_config().chain_id();
+            let method = forwarded.to_string();
+            let result = tokio::task::spawn_blocking(move || {
+                crate::ens_eth::rpc_call_sync(chain, &method, params)
+            })
+            .await
+            .map_err(|e| format!("wallet_request: {e}"))?;
+            match result {
+                Ok(value) => Ok(value.to_string()),
+                Err(e) => Ok(serde_json::json!({
+                    "error": { "code": -32603, "message": e.message }
+                })
+                .to_string()),
             }
         }
         other => {

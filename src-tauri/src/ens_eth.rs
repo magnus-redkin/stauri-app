@@ -349,6 +349,50 @@ fn unhex(value: &str) -> AppResult<Vec<u8>> {
         .collect()
 }
 
+/// One JSON-RPC method through the local forwarder, blocking.
+///
+/// Used by the dApp provider for the read-only methods it forwards. The caller
+/// decides which methods are allowed; this helper passes whatever it is given.
+///
+/// # Errors
+/// `Config` when the forwarder has not started, `Network` for a transport
+/// failure, an RPC error or a reply without a result.
+pub fn rpc_call_sync(
+    chain_id: u64,
+    method: &str,
+    params: serde_json::Value,
+) -> AppResult<serde_json::Value> {
+    let (port, secret) = PROXY
+        .get()
+        .ok_or_else(|| AppError::config("RPC-форвардер ещё не запущен"))?;
+    let url = format!("http://127.0.0.1:{port}/{secret}/{chain_id}");
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params,
+    });
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| AppError::network(format!("RPC-клиент: {e}")))?;
+    let answer: serde_json::Value = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .map_err(|e| AppError::network(format!("{method}: {e}")))?
+        .json()
+        .map_err(|e| AppError::network(format!("{method}: ответ не JSON: {e}")))?;
+    if let Some(error) = answer.get("error") {
+        return Err(AppError::network(format!("{method}: {error}")));
+    }
+    answer
+        .get("result")
+        .cloned()
+        .ok_or_else(|| AppError::network(format!("{method}: пустой результат")))
+}
+
 /// One `eth_call` through the local forwarder, blocking.
 ///
 /// Host functions of the sandbox are synchronous — they run inside a plugin
