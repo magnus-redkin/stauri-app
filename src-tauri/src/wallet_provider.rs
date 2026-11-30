@@ -177,6 +177,13 @@ async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option
         if map.len() >= MAX_PENDING {
             return Err("wallet_request: too many requests are waiting".into());
         }
+        tracing::info!(
+            id = %id,
+            origin = %origin,
+            method = %method,
+            waiting = map.len() + 1,
+            "wallet request queued for the dialog"
+        );
         map.insert(
             id.clone(),
             Pending {
