@@ -536,6 +536,7 @@
   "years": "años",
   "Price": "Precio",
   "Account": "Cuenta",
+  "This account is already connected": "Esta cuenta ya está conectada",
   "Confirm purchase": "Confirmar compra",
   "This name is taken": "El nombre está ocupado",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "El registrador no autoriza el controlador: register() es rechazado por el contrato.",

@@ -148,6 +148,8 @@ struct Pending {
     #[allow(dead_code)]
     label: String,
     method: String,
+    /// Account already granted to this origin; the dialog preselects it.
+    current: Option<String>,
     created_at: u64,
     answer: tokio::sync::oneshot::Sender<Option<String>>,
 }
@@ -187,6 +189,8 @@ pub struct PendingView {
     pub id: String,
     pub origin: String,
     pub method: String,
+    /// Account already granted to this origin, if the dialog should preselect it.
+    pub current: Option<String>,
     pub created_at: u64,
 }
 
@@ -213,6 +217,7 @@ async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option
                 origin: origin.to_string(),
                 label: label.to_string(),
                 method: method.to_string(),
+                current: consent_for(origin).map(|c| c.address),
                 created_at: now_secs(),
                 answer: tx,
             },
@@ -323,12 +328,11 @@ async fn wallet_request<R: Runtime>(
             Some(consent) => serde_json::json!([consent.address]).to_string(),
             None => "[]".to_string(),
         }),
-        // Not approved: queue the request and wait for the dialog. Some dApps ask
-        // for the permission object first; the consent is the same one.
+        // Every connection request reaches the user, even when this origin was
+        // approved before: the dialog shows the account already granted and offers
+        // another one. `eth_accounts` stays silent — that is the call wallets
+        // answer without a prompt.
         "eth_requestAccounts" | "wallet_requestPermissions" => {
-            if let Some(consent) = consent_for(&origin) {
-                return Ok(serde_json::json!([consent.address]).to_string());
-            }
             let approved = wait_for_user(&origin, window.label(), method).await?;
             match approved {
                 Some(address) => {
@@ -428,6 +432,7 @@ pub fn wallet_pending<R: Runtime>(window: WebviewWindow<R>) -> Vec<PendingView> 
             id: p.id.clone(),
             origin: p.origin.clone(),
             method: p.method.clone(),
+            current: p.current.clone(),
             created_at: p.created_at,
         })
         .collect();

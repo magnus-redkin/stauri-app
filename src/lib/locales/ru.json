@@ -536,6 +536,7 @@
   "years": "лет",
   "Price": "Цена",
   "Account": "Аккаунт",
+  "This account is already connected": "Этот аккаунт уже подключён",
   "Confirm purchase": "Подтвердить покупку",
   "This name is taken": "Имя занято",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "Регистратор не авторизует контроллер: register() отвергается контрактом.",

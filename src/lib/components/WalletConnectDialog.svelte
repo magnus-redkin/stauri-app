@@ -4,8 +4,12 @@
    *
    * The page cannot grant anything itself: `eth_requestAccounts` waits in Rust
    * while this dialog asks. The answer goes back through `wallet_answer`, which
-   * only the application window may call. The approved account is remembered per
-   * origin, so the next visit connects without a prompt.
+   * only the application window may call.
+   *
+   * Every connection request is shown, even for an origin approved before: the
+   * account already granted comes preselected (`current`), and the user can pick
+   * another one. The silent call is `eth_accounts`, which the wallet answers
+   * without asking.
    */
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -18,6 +22,8 @@
     id: string;
     origin: string;
     method: string;
+    /** Account this origin already has, if any. */
+    current: string | null;
     created_at: number;
   }
 
@@ -48,7 +54,12 @@
         if (walletState.addresses.length === 0) {
           await loadWallet();
         }
-        account = account || walletState.address || walletState.addresses[0] || '';
+        // The account this origin already has comes first: the request is shown
+        // again so the user can keep it or pick another one.
+        const preferred = list[0].current || walletState.address || walletState.addresses[0];
+        account = preferred && walletState.addresses.includes(preferred)
+          ? preferred
+          : walletState.addresses[0] || '';
       }
     } catch (e) {
       // Logged, not silent: a wrong command name here once meant the dialog never
@@ -100,6 +111,12 @@
           {/each}
         </select>
       </label>
+
+      {#if request.current && request.current === account}
+        <p class="mt-2 text-xs text-muted-foreground">
+          {i18n.t('This account is already connected')}
+        </p>
+      {/if}
 
       {#if error}
         <p class="mt-3 text-sm text-destructive">{error}</p>

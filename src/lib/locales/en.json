@@ -536,6 +536,7 @@
   "years": "years",
   "Price": "Price",
   "Account": "Account",
+  "This account is already connected": "This account is already connected",
   "Confirm purchase": "Confirm purchase",
   "This name is taken": "This name is taken",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "The registrar does not authorize the controller: register() is rejected by the contract.",
