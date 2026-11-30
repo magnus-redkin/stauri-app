@@ -87,28 +87,12 @@ const PROVIDER_JS: &str = r#"
       return realFetch.apply(this, arguments);
     };
   })(window.fetch);
-  var reported = false;
-  function report(e) {
-    if (reported) return;
-    reported = true;
-    var detail = String(e && (e.message || e));
-    try {
-      alert('Stauri wallet: ' + detail +
-        '\n__TAURI_INTERNALS__=' + (typeof window.__TAURI_INTERNALS__) +
-        ' invoke=' + (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke) +
-        ' ipc=' + (typeof window.ipc) +
-        ' messageHandlers=' + (typeof window.webkit));
-    } catch (_) {}
-  }
   function invoke(method, params) {
-    return Promise.resolve()
-      .then(function () {
-        return window.__TAURI_INTERNALS__.invoke('plugin:stauri-wallet|wallet_request', {
-          request: JSON.stringify({ method: method, params: params || [] }),
-        });
+    return window.__TAURI_INTERNALS__
+      .invoke('plugin:stauri-wallet|wallet_request', {
+        request: JSON.stringify({ method: method, params: params || [] }),
       })
-      .then(function (raw) { return JSON.parse(raw); })
-      .catch(function (e) { report(e); throw e; });
+      .then(function (raw) { return JSON.parse(raw); });
   }
   function emit(name, payload) {
     (listeners.get(name) || []).forEach(function (fn) { try { fn(payload); } catch (e) {} });
@@ -180,15 +164,6 @@ const PROVIDER_JS: &str = r#"
 })();
 "#;
 
-/// The capability pattern for one dApp origin: the origin and every path under it.
-///
-/// Tauri matches capabilities against the page URL with a URL pattern, so the
-/// origin alone would not cover `https://example.com/app/…`.
-#[cfg(desktop)]
-fn wallet_origin_pattern(url: &url::Url) -> String {
-    format!("{}/*", url.origin().ascii_serialization())
-}
-
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> {
@@ -228,31 +203,33 @@ pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> 
     // every other command stays closed to a foreign page, and navigating away
     // from the origin drops the grant.
     let origin = parsed.origin().ascii_serialization();
-    let origin_pattern = wallet_origin_pattern(&parsed);
     // The ACL matches the IPC request URL, not the page: on desktop Tauri sends
     // it to `http://ipc.localhost` (and `ipc://localhost` on some platforms), so
     // the page origin never appears there. Those two are granted for this window
     // only, and `wallet_request` itself refuses a page whose origin differs from
     // the one recorded when the window was opened.
+    // Scoped by window label only, not by origin: a dApp may redirect to another
+    // host (Remix moves from `remix.ethereum.org` to `app.remix.live`), and a
+    // capability keyed to the typed address would never match. What protects the
+    // user is the consent: it is asked per origin, the dialog names the origin,
+    // and `wallet_request` refuses anything that is not http(s).
     let capability = CapabilityBuilder::new(format!("dapp-wallet-{label}"))
         .window(label.clone())
-        // Tauri classifies the IPC URL as local on some platforms; the window is
-        // a foreign page either way, and `wallet_request` checks the origin.
         .local(true)
-        .remote(origin_pattern.clone())
+        .remote("https://*/*".into())
+        .remote("http://*/*".into())
         .remote("http://ipc.localhost/*".into())
         .remote("ipc://localhost/*".into())
         .permission(crate::wallet_provider::PERMISSION);
-    crate::wallet_provider::remember_window_origin(&label, &origin);
     match app.add_capability(capability) {
         Ok(()) => tracing::info!(
             label = %label,
-            origin = %origin_pattern,
+            opened_for = %origin,
             "dApp wallet capability granted"
         ),
         Err(e) => tracing::warn!(
             label = %label,
-            origin = %origin_pattern,
+            opened_for = %origin,
             error = %e,
             "dApp wallet capability was not granted"
         ),
@@ -432,14 +409,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_wallet_capability_covers_the_origin_and_its_paths() {
-        let url = url::Url::parse("https://remix.ethereum.org/a/b?c=d#e").unwrap();
-        assert_eq!(
-            wallet_origin_pattern(&url),
-            "https://remix.ethereum.org/*"
-        );
-        let other = url::Url::parse("https://remix.ethereum.org/").unwrap();
-        assert_eq!(wallet_origin_pattern(&other), "https://remix.ethereum.org/*");
-    }
 }

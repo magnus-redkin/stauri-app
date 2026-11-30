@@ -120,6 +120,7 @@ fn now_secs() -> u64 {
 struct Pending {
     id: String,
     origin: String,
+    #[allow(dead_code)]
     label: String,
     method: String,
     created_at: u64,
@@ -128,34 +129,19 @@ struct Pending {
 
 static PENDING: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
 
-/// Origin each dApp window was opened for, by window label.
+/// Whether a request may come from this origin.
 ///
-/// The ACL sees the IPC request URL (`http://ipc.localhost/…`), not the page
-/// address, so a capability cannot be scoped to the page origin. The scoping is
-/// therefore done here: the command compares the window's current origin with
-/// the one recorded at creation, and a page that navigated elsewhere is refused.
-static WINDOW_ORIGINS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-
-fn window_origins() -> &'static Mutex<HashMap<String, String>> {
-    WINDOW_ORIGINS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Records the origin a dApp window was opened for.
-pub fn remember_window_origin(label: &str, origin: &str) {
-    window_origins()
-        .lock()
-        .unwrap()
-        .insert(label.to_string(), origin.to_string());
-}
-
-/// Whether the window is still on the origin it was opened for.
-fn origin_is_current(label: &str, origin: &str) -> bool {
-    window_origins()
-        .lock()
-        .unwrap()
-        .get(label)
-        .map(|recorded| recorded == origin)
-        .unwrap_or(false)
+/// The check is a scheme check, not an equality against the address the window was
+/// opened for: a dApp may redirect to another host (Remix moves from
+/// `remix.ethereum.org` to `app.remix.live`). What protects the user is the
+/// consent, which is asked per origin and shown in the dialog by name.
+fn origin_is_acceptable(origin: &str) -> bool {
+    match url::Url::parse(origin) {
+        Ok(url) => {
+            matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty())
+        }
+        Err(_) => false,
+    }
 }
 static COUNTER: OnceLock<Mutex<u64>> = OnceLock::new();
 
@@ -212,6 +198,10 @@ async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option
 // ---------- Accounts ----------
 
 /// The profile's first wallet account, or `None` while the backend is not up.
+///
+/// Unused until `eth_accounts` reports real accounts; kept next to the consent
+/// code so the next step does not have to rediscover the account shape.
+#[allow(dead_code)]
 async fn first_account() -> Option<String> {
     let accounts = crate::core::inprocess::call_rpc("accounts_getAccounts", serde_json::json!([]))
         .await
@@ -260,11 +250,11 @@ async fn wallet_request<R: Runtime>(
         .and_then(|m| m.as_str())
         .ok_or_else(|| "wallet_request: method is required".to_string())?;
     let origin = origin_of(&window);
-    if !origin_is_current(window.label(), &origin) {
+    if !origin_is_acceptable(&origin) {
         tracing::warn!(
             label = window.label(),
             origin = %origin,
-            "dApp wallet request from an origin the window was not opened for"
+            "dApp wallet request from an unsupported origin"
         );
         return Err("wallet_request: this page is not allowed here".into());
     }
@@ -381,7 +371,7 @@ pub fn wallet_consents<R: Runtime>(window: WebviewWindow<R>) -> Vec<ConsentView>
             approved_at: c.approved_at,
         })
         .collect();
-    consents.sort_by(|a, b| b.approved_at.cmp(&a.approved_at));
+    consents.sort_by_key(|c| std::cmp::Reverse(c.approved_at));
     consents
 }
 
@@ -515,10 +505,12 @@ mod tests {
     }
 
     #[test]
-    fn a_window_is_refused_after_it_leaves_its_origin() {
-        remember_window_origin("dapp-test-origin", "https://remix.ethereum.org");
-        assert!(origin_is_current("dapp-test-origin", "https://remix.ethereum.org"));
-        assert!(!origin_is_current("dapp-test-origin", "https://example.com"));
-        assert!(!origin_is_current("dapp-unknown", "https://remix.ethereum.org"));
+    fn only_web_origins_are_accepted() {
+        assert!(origin_is_acceptable("https://app.remix.live"));
+        assert!(origin_is_acceptable("https://remix.ethereum.org"));
+        assert!(origin_is_acceptable("http://127.0.0.1:8080"));
+        assert!(!origin_is_acceptable("file:///etc/passwd"));
+        assert!(!origin_is_acceptable("mailto:a@b.c"));
+        assert!(!origin_is_acceptable(""));
     }
 }
