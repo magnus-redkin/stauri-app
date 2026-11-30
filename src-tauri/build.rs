@@ -26,7 +26,17 @@ fn libraries_for(target: &str) -> &'static [&'static str] {
 }
 
 fn main() {
-    tauri_build::build();
+    // `stauri-wallet` is a plugin that lives in this crate and exposes exactly one
+    // command to dApp windows: `wallet_request`. Declaring it here makes
+    // `tauri-build` generate `stauri-wallet:allow-wallet-request`, which the app
+    // grants at runtime to a dApp window and its origin only. The application's
+    // own commands are not touched: an app-level ACL manifest would have put every
+    // one of them behind a permission, and would have broken the existing windows.
+    let attributes = tauri_build::Attributes::new().plugin(
+        "stauri-wallet",
+        tauri_build::InlinedPlugin::new().commands(&["wallet_request"]),
+    );
+    tauri_build::try_build(attributes).expect("tauri-build failed");
 
     let target = std::env::var("TARGET").unwrap_or_default();
     // Android loads `libstatus.so` from `jniLibs`, not from the executable directory.

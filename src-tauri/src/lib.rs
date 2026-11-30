@@ -76,6 +76,7 @@ mod swap;
 mod sysproxy;
 mod transfer;
 mod updater;
+mod wallet_provider;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -98,6 +99,9 @@ pub fn run() {
         // Открытие внешних ссылок на Android: на десктопе это делает `open::that`
         // в `opener.rs`, а у мобильной платформы обработчик — только через Intent.
         .plugin(tauri_plugin_opener::init())
+        // The one command a foreign dApp window may call: `wallet_request`.
+        // Granted per window and per origin at runtime in `dapp::open_dapp`.
+        .plugin(wallet_provider::plugin())
         .setup(|app| {
             // Directories from Tauri: on Android `dirs::config_dir()` and
             // `dirs::data_local_dir()` do not work. `STAURI_CONFIG_DIR` and

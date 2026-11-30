@@ -26,6 +26,8 @@
 #[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 #[cfg(desktop)]
+use tauri::ipc::CapabilityBuilder;
+#[cfg(desktop)]
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::core::error::{AppError, AppResult};
@@ -53,6 +55,71 @@ const DAPP_MIN_HEIGHT: f64 = 360.0;
 /// Returns [`crate::core::error::ErrorKind::Config`] or [`crate::core::error::ErrorKind::Network`] from
 /// [`validate_external_url`], and [`crate::core::error::ErrorKind::Internal`] when the menu or the
 /// window cannot be built.
+/// The EIP-1193 provider injected into every dApp window.
+///
+/// It runs before the page's own scripts (Tauri registers it as a user script at
+/// document start) and installs `window.ethereum`, which forwards each request to
+/// [`crate::wallet_provider`] through Tauri IPC. EIP-6963 is announced as well, so
+/// a dApp that discovers wallets by event sees Stauri in its list.
+///
+/// The script is self-contained: no network, no storage, no access to anything but
+/// `__TAURI_INTERNALS__.invoke`, which the ACL restricts to `wallet_request`.
+#[cfg(desktop)]
+const PROVIDER_JS: &str = r#"
+(function () {
+  if (window.__stauriProviderInstalled) return;
+  window.__stauriProviderInstalled = true;
+  var listeners = new Map();
+  function invoke(method, params) {
+    return window.__TAURI_INTERNALS__
+      .invoke('plugin:stauri-wallet|wallet_request', {
+        request: JSON.stringify({ method: method, params: params || [] }),
+      })
+      .then(function (raw) { return JSON.parse(raw); });
+  }
+  var provider = {
+    isStauri: true,
+    request: function (args) { return invoke(args.method, args.params); },
+    on: function (name, fn) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+      return provider;
+    },
+    removeListener: function (name, fn) {
+      var list = listeners.get(name) || [];
+      var i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+      return provider;
+    },
+  };
+  Object.defineProperty(window, 'ethereum', {
+    value: provider, enumerable: true, configurable: false, writable: false,
+  });
+  var info = {
+    uuid: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()),
+    name: 'Stauri',
+    icon: 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2216%22 fill=%22%233b5bdb%22/%3E%3C/svg%3E',
+    rdns: 'app.stauri.wallet',
+  };
+  function announce() {
+    window.dispatchEvent(new CustomEvent('eip6963:announceProvider', {
+      detail: Object.freeze({ info: info, provider: provider }),
+    }));
+  }
+  window.addEventListener('eip6963:requestProvider', announce);
+  announce();
+})();
+"#;
+
+/// The capability pattern for one dApp origin: the origin and every path under it.
+///
+/// Tauri matches capabilities against the page URL with a URL pattern, so the
+/// origin alone would not cover `https://example.com/app/…`.
+#[cfg(desktop)]
+fn wallet_origin_pattern(url: &url::Url) -> String {
+    format!("{}/*", url.origin().ascii_serialization())
+}
+
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> {
@@ -87,6 +154,20 @@ pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> 
     let menu = Menu::with_items(&app, &[&back, &forward, &reload, &sep, &close])
         .map_err(|e| AppError::internal(format!("dApp menu: {e}")))?;
 
+    // The wallet bridge, granted to this window and this origin only. The
+    // capability names one permission (`stauri-wallet:allow-wallet-request`);
+    // every other command stays closed to a foreign page, and navigating away
+    // from the origin drops the grant.
+    let origin_pattern = wallet_origin_pattern(&parsed);
+    let capability = CapabilityBuilder::new(format!("dapp-wallet-{label}"))
+        .window(label.clone())
+        .local(false)
+        .remote(origin_pattern.clone())
+        .permission(crate::wallet_provider::PERMISSION);
+    if let Err(e) = app.add_capability(capability) {
+        tracing::warn!(label = %label, error = %e, "dApp wallet capability was not granted");
+    }
+
     let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(parsed))
         // The host in the title is not decoration: it is the only thing that
         // distinguishes a foreign interface from ours. The `dApp — example.com`
@@ -96,6 +177,8 @@ pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> 
         .min_inner_size(DAPP_MIN_WIDTH, DAPP_MIN_HEIGHT)
         .menu(menu)
         .resizable(true)
+        // `window.ethereum` before the page's own code (see `PROVIDER_JS`).
+        .initialization_script(PROVIDER_JS)
         .build()
         .map_err(|e| AppError::internal(format!("cannot open dApp window: {e}")))?;
 
@@ -257,5 +340,16 @@ mod tests {
             window_label("https://remix.ethereum.org"),
             window_label("https://etherscan.io")
         );
+    }
+
+    #[test]
+    fn the_wallet_capability_covers_the_origin_and_its_paths() {
+        let url = url::Url::parse("https://remix.ethereum.org/a/b?c=d#e").unwrap();
+        assert_eq!(
+            wallet_origin_pattern(&url),
+            "https://remix.ethereum.org/*"
+        );
+        let other = url::Url::parse("https://remix.ethereum.org/").unwrap();
+        assert_eq!(wallet_origin_pattern(&other), "https://remix.ethereum.org/*");
     }
 }
