@@ -468,7 +468,7 @@
   "Create Seed Phrase": "Create Seed Phrase",
   "Create channel": "Create channel",
   "Creating...": "Creating...",
-  "Decline": "Decline",
+  "Decline": "Отклонить",
   "Edit profile": "Edit profile",
   "Enter the following words from your seed phrase:": "Enter the following words from your seed phrase:",
   "Enter the password": "Enter the password",
@@ -540,5 +540,7 @@
   "This name is taken": "Имя занято",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "Регистратор не авторизует контроллер: register() отвергается контрактом.",
   "Failed to check the name": "Не удалось проверить имя",
-  "Checking the price…": "Проверка цены…"
+  "Checking the price…": "Проверка цены…",
+  "A dApp asks to connect to your wallet": "dApp просит подключиться к кошельку",
+  "Allow": "Разрешить"
 }

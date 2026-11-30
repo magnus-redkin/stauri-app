@@ -468,7 +468,7 @@
   "Create Seed Phrase": "Create Seed Phrase",
   "Create channel": "Create channel",
   "Creating...": "Creating...",
-  "Decline": "Decline",
+  "Decline": "拒绝",
   "Edit profile": "Edit profile",
   "Enter the following words from your seed phrase:": "Enter the following words from your seed phrase:",
   "Enter the password": "Enter the password",
@@ -540,5 +540,7 @@
   "This name is taken": "名称已被占用",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "注册商未授权控制器：register() 会被合约拒绝。",
   "Failed to check the name": "无法检查名称",
-  "Checking the price…": "正在检查价格…"
+  "Checking the price…": "正在检查价格…",
+  "A dApp asks to connect to your wallet": "dApp 请求连接您的钱包",
+  "Allow": "允许"
 }

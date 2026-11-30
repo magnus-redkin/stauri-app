@@ -77,9 +77,23 @@ const PROVIDER_JS: &str = r#"
       })
       .then(function (raw) { return JSON.parse(raw); });
   }
+  function emit(name, payload) {
+    (listeners.get(name) || []).forEach(function (fn) { try { fn(payload); } catch (e) {} });
+  }
   var provider = {
     isStauri: true,
-    request: function (args) { return invoke(args.method, args.params); },
+    request: function (args) {
+      return invoke(args.method, args.params).then(function (result) {
+        // A wallet reports the newly granted account to the page that asked for it.
+        if (args.method === 'eth_requestAccounts' && result && result.length) {
+          emit('accountsChanged', result);
+          invoke('eth_chainId').then(function (chainId) {
+            emit('connect', { chainId: chainId });
+          }).catch(function () {});
+        }
+        return result;
+      });
+    },
     on: function (name, fn) {
       if (!listeners.has(name)) listeners.set(name, []);
       listeners.get(name).push(fn);

@@ -468,7 +468,7 @@
   "Create Seed Phrase": "Create Seed Phrase",
   "Create channel": "Create channel",
   "Creating...": "Creating...",
-  "Decline": "Decline",
+  "Decline": "Rechazar",
   "Edit profile": "Edit profile",
   "Enter the following words from your seed phrase:": "Enter the following words from your seed phrase:",
   "Enter the password": "Enter the password",
@@ -540,5 +540,7 @@
   "This name is taken": "El nombre está ocupado",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "El registrador no autoriza el controlador: register() es rechazado por el contrato.",
   "Failed to check the name": "No se pudo comprobar el nombre",
-  "Checking the price…": "Comprobando el precio…"
+  "Checking the price…": "Comprobando el precio…",
+  "A dApp asks to connect to your wallet": "Una dApp pide conectarse a tu monedero",
+  "Allow": "Permitir"
 }

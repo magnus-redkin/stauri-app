@@ -540,5 +540,7 @@
   "This name is taken": "This name is taken",
   "The registrar does not authorize the controller: register() is rejected by the contract.": "The registrar does not authorize the controller: register() is rejected by the contract.",
   "Failed to check the name": "Failed to check the name",
-  "Checking the price…": "Checking the price…"
+  "Checking the price…": "Checking the price…",
+  "A dApp asks to connect to your wallet": "A dApp asks to connect to your wallet",
+  "Allow": "Allow"
 }
