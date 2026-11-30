@@ -308,6 +308,35 @@ async fn wallet_request<R: Runtime>(
                 None => Err("wallet_request: the user declined the connection".into()),
             }
         }
+        // dApps call this right after connecting (Remix does), and a rejection
+        // aborts the whole connection. Switching the whole application network is a
+        // logout and a backend restart, so only the active chain is accepted here;
+        // anything else is refused with a reason instead of silently pretending.
+        "wallet_switchEthereumChain" => {
+            let requested = parsed
+                .get("params")
+                .and_then(|p| p.as_array())
+                .and_then(|a| a.first())
+                .and_then(|o| o.get("chainId"))
+                .and_then(|v| v.as_str())
+                .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok());
+            let active = crate::config::load_config().chain_id();
+            match requested {
+                Some(chain) if chain == active => Ok("null".to_string()),
+                Some(chain) => {
+                    tracing::warn!(
+                        requested = chain,
+                        active,
+                        "wallet_switchEthereumChain: another chain was requested"
+                    );
+                    Err(format!(
+                        "wallet_switchEthereumChain: chain {chain} is not active; \
+                         Stauri is on chain {active} and switches networks in Settings"
+                    ))
+                }
+                None => Err("wallet_switchEthereumChain: chainId is required".into()),
+            }
+        }
         other => {
             tracing::warn!(method = other, origin = %origin, "wallet_request: method is not implemented");
             Err(format!("wallet_request: {other} is not implemented yet"))
