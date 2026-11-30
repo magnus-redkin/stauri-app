@@ -70,6 +70,23 @@ const PROVIDER_JS: &str = r#"
   if (window.__stauriProviderInstalled) return;
   window.__stauriProviderInstalled = true;
   var listeners = new Map();
+  // Tauri sends IPC with `fetch("http://ipc.localhost/...")` and only falls back
+  // to the webview message handler after that fetch fails. A site with a CSP
+  // `connect-src` stops the fetch, and WebKit reports it in a way that does not
+  // always reach Tauri's rejection handler, so the request never leaves the page.
+  // Rejecting that one address ourselves takes Tauri straight to
+  // `window.ipc.postMessage`, which CSP does not govern. Every other fetch of the
+  // page is untouched.
+  (function (realFetch) {
+    if (typeof realFetch !== 'function') return;
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (url.indexOf('ipc.localhost') !== -1) {
+        return Promise.reject(new TypeError('ipc custom protocol disabled by the provider'));
+      }
+      return realFetch.apply(this, arguments);
+    };
+  })(window.fetch);
   function invoke(method, params) {
     return window.__TAURI_INTERNALS__
       .invoke('plugin:stauri-wallet|wallet_request', {

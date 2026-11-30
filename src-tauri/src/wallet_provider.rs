@@ -422,4 +422,57 @@ mod tests {
         assert!(consent_for("https://remix.ethereum.org").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The exact resolution the application performs at runtime: the generated
+    /// ACL, one runtime capability for a dApp window and origin, and the command
+    /// the injected script calls. This settles "ACL or transport" without a GUI.
+    #[test]
+    fn a_remote_capability_allows_wallet_request() {
+        use std::collections::BTreeMap;
+        use tauri::ipc::{CapabilityBuilder, Origin, RuntimeAuthority, RuntimeCapability};
+        use tauri_utils::acl::capability::{Capability, CapabilityFile};
+        use tauri_utils::acl::manifest::Manifest;
+        use tauri_utils::acl::resolved::Resolved;
+        use tauri_utils::platform::Target;
+
+        let acl: BTreeMap<String, Manifest> =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json")))
+                .expect("generated ACL parses");
+        assert!(acl.contains_key("stauri-wallet"), "the plugin manifest is present");
+
+        let file = CapabilityBuilder::new("dapp-wallet-test")
+            .window("dapp-test")
+            .local(false)
+            .remote("https://remix.ethereum.org/*".into())
+            .permission(PERMISSION)
+            .build();
+        let capabilities: BTreeMap<String, Capability> = match file {
+            CapabilityFile::Capability(c) => [(c.identifier.clone(), c)].into_iter().collect(),
+            _ => panic!("expected a single capability"),
+        };
+        let resolved = Resolved::resolve(&acl, capabilities, Target::current()).expect("resolves");
+        let authority = RuntimeAuthority::new(acl, resolved);
+
+        let origin = Origin::Remote {
+            url: "https://remix.ethereum.org/".parse().unwrap(),
+        };
+        let allowed = authority.resolve_access(
+            "plugin:stauri-wallet|wallet_request",
+            "dapp-test",
+            "dapp-test",
+            &origin,
+        );
+        assert!(allowed.is_some(), "wallet_request must be allowed for the granted origin");
+
+        // And nothing else, and no other origin.
+        assert!(authority
+            .resolve_access("dapp_install", "dapp-test", "dapp-test", &origin)
+            .is_none());
+        let elsewhere = Origin::Remote {
+            url: "https://example.com/".parse().unwrap(),
+        };
+        assert!(authority
+            .resolve_access("plugin:stauri-wallet|wallet_request", "dapp-test", "dapp-test", &elsewhere)
+            .is_none());
+    }
 }

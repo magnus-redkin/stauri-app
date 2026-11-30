@@ -118,3 +118,8 @@ strip = true
 # Логи Rust уходят в logcat (тег stauri), а не в файл.
 android_logger = "0.14"
 log = "0.4"
+
+[dev-dependencies]
+# Only for the offline ACL test: the runtime authority is resolved exactly as
+# the application resolves it, without launching a window.
+tauri-utils = { version = "2", features = ["config-json5"] }
