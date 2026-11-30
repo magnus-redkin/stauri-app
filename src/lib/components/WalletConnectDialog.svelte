@@ -12,7 +12,7 @@
   import { i18n } from '$lib/i18n';
   import { formatError } from '$lib/utils/errors';
   import { info, warn } from '$lib/utils/log';
-  import { walletState } from '$lib/stores/walletStore.svelte';
+  import { walletState, loadWallet } from '$lib/stores/walletStore.svelte';
 
   interface PendingRequest {
     id: string;
@@ -27,6 +27,11 @@
   let error = $state('');
 
   onMount(() => {
+    // The account list is filled by the wallet loader, which normally runs when the
+    // Wallet section is opened. A dApp may ask first, so the dialog loads it itself.
+    if (walletState.addresses.length === 0) {
+      void loadWallet();
+    }
     void poll();
     const timer = setInterval(poll, 1000);
     return () => clearInterval(timer);
@@ -40,6 +45,9 @@
         info('[wallet] pending requests:', list.length, list[0]?.origin);
         request = list[0];
         error = '';
+        if (walletState.addresses.length === 0) {
+          await loadWallet();
+        }
         account = account || walletState.address || walletState.addresses[0] || '';
       }
     } catch (e) {
