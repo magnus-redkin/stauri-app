@@ -308,7 +308,10 @@ async fn wallet_request<R: Runtime>(
                 None => Err("wallet_request: the user declined the connection".into()),
             }
         }
-        other => Err(format!("wallet_request: {other} is not implemented yet")),
+        other => {
+            tracing::warn!(method = other, origin = %origin, "wallet_request: method is not implemented");
+            Err(format!("wallet_request: {other} is not implemented yet"))
+        }
     }
 }
 
@@ -539,5 +542,56 @@ mod tests {
         assert!(!origin_is_acceptable("file:///etc/passwd"));
         assert!(!origin_is_acceptable("mailto:a@b.c"));
         assert!(!origin_is_acceptable(""));
+    }
+
+    /// The capability `open_dapp` actually grants, against every origin Tauri may
+    /// report: the page, the IPC URL, and the local context.
+    #[test]
+    fn the_granted_capability_covers_every_origin_tauri_reports() {
+        use std::collections::BTreeMap;
+        use tauri::ipc::{CapabilityBuilder, Origin, RuntimeAuthority, RuntimeCapability};
+        use tauri_utils::acl::capability::{Capability, CapabilityFile};
+        use tauri_utils::acl::manifest::Manifest;
+        use tauri_utils::acl::resolved::Resolved;
+        use tauri_utils::platform::Target;
+
+        let acl: BTreeMap<String, Manifest> =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json")))
+                .expect("generated ACL parses");
+        let file = CapabilityBuilder::new("dapp-wallet-test")
+            .window("dapp-test")
+            .local(true)
+            .remote("https://*/*".into())
+            .remote("http://*/*".into())
+            .remote("http://ipc.localhost/*".into())
+            .remote("ipc://localhost/*".into())
+            .permission(PERMISSION)
+            .build();
+        let capabilities: BTreeMap<String, Capability> = match file {
+            CapabilityFile::Capability(c) => [(c.identifier.clone(), c)].into_iter().collect(),
+            _ => panic!("expected a single capability"),
+        };
+        let resolved = Resolved::resolve(&acl, capabilities, Target::current()).expect("resolves");
+        let authority = RuntimeAuthority::new(acl, resolved);
+
+        let command = "plugin:stauri-wallet|wallet_request";
+        for (index, origin) in [
+            Origin::Local,
+            Origin::Remote { url: "https://app.remix.live/".parse().unwrap() },
+            Origin::Remote { url: "https://remix.ethereum.org/".parse().unwrap() },
+            Origin::Remote { url: "http://ipc.localhost/".parse().unwrap() },
+            Origin::Remote { url: "ipc://localhost/".parse().unwrap() },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                authority.resolve_access(command, "dapp-test", "dapp-test", &origin).is_some(),
+                "wallet_request must be allowed for origin #{index}"
+            );
+        }
+        assert!(authority
+            .resolve_access("dapp_install", "dapp-test", "dapp-test", &Origin::Local)
+            .is_none());
     }
 }
