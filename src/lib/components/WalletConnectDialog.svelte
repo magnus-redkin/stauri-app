@@ -49,8 +49,9 @@
       const list = await invoke<PendingRequest[]>('wallet_pending');
       if (list.length > 0) {
         info('[wallet] pending requests:', list.length, list[0]?.origin);
-        request = list[0];
-        error = '';
+        // The account list has to be there before the dialog mounts: a `<select>`
+        // whose options appear after it is bound drops the value, and the user is
+        // left with an empty field they must fill by hand.
         if (walletState.addresses.length === 0) {
           await loadWallet();
         }
@@ -60,6 +61,8 @@
         account = preferred && walletState.addresses.includes(preferred)
           ? preferred
           : walletState.addresses[0] || '';
+        error = '';
+        request = list[0];
       }
     } catch (e) {
       // Logged, not silent: a wrong command name here once meant the dialog never

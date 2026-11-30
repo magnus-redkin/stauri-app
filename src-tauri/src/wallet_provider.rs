@@ -151,7 +151,9 @@ struct Pending {
     /// Account already granted to this origin; the dialog preselects it.
     current: Option<String>,
     created_at: u64,
-    answer: tokio::sync::oneshot::Sender<Option<String>>,
+    /// Shared by every identical request in flight: one dialog answer releases
+    /// them all.
+    answer: tokio::sync::broadcast::Sender<Option<String>>,
 }
 
 static PENDING: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
@@ -195,9 +197,31 @@ pub struct PendingView {
 }
 
 /// Queues a request and waits for the answer; `None` means the user declined.
+///
+/// A page may ask the same question twice while the dialog is open — Remix does:
+/// its connector calls `enable()` and `request()` on the same page load. Both
+/// calls join the queued request and one answer releases them together, so the
+/// dialog does not pop up again right after it was answered.
 async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option<String>, String> {
+    // The lock is released before any await: a guard held across one would make
+    // the command's future non-`Send`.
+    let joined = {
+        let map = pending().lock().unwrap();
+        map.values()
+            .find(|p| p.origin == origin && p.method == method)
+            .map(|p| (p.id.clone(), p.answer.subscribe()))
+    };
+    if let Some((id, rx)) = joined {
+        tracing::info!(
+            id = %id,
+            origin = %origin,
+            method = %method,
+            "wallet request joined the queued one"
+        );
+        return await_answer(rx, origin, &id).await;
+    }
     let id = next_id();
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = tokio::sync::broadcast::channel(1);
     {
         let mut map = pending().lock().unwrap();
         if map.len() >= MAX_PENDING {
@@ -223,8 +247,17 @@ async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option
             },
         );
     }
-    let result = tokio::time::timeout(REQUEST_TIMEOUT, rx).await;
-    pending().lock().unwrap().remove(&id);
+    await_answer(rx, origin, &id).await
+}
+
+/// Waits for the shared answer of one queued request.
+async fn await_answer(
+    mut rx: tokio::sync::broadcast::Receiver<Option<String>>,
+    origin: &str,
+    id: &str,
+) -> Result<Option<String>, String> {
+    let result = tokio::time::timeout(REQUEST_TIMEOUT, rx.recv()).await;
+    pending().lock().unwrap().remove(id);
     match result {
         Ok(Ok(address)) => {
             tracing::info!(origin = %origin, granted = address.is_some(), "wallet request answered");
@@ -472,6 +505,7 @@ pub fn wallet_answer<R: Runtime>(
             request
                 .answer
                 .send(address)
+                .map(|_| ())
                 .map_err(|_| "wallet_answer: the page is gone".to_string())
         }
         None => {
