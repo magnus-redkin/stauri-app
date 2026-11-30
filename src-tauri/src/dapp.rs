@@ -125,6 +125,10 @@ const PROVIDER_JS: &str = r#"
   }
   var provider = {
     isStauri: true,
+    // Legacy MetaMask surface: connectors that predate EIP-1193 read these
+    // synchronously instead of waiting for events, Remix among them.
+    selectedAddress: null,
+    chainId: null,
     // dApps that predate EIP-1193 call these; Remix is one of them.
     enable: function () { return provider.request({ method: 'eth_requestAccounts' }); },
     send: legacySend,
@@ -137,9 +141,17 @@ const PROVIDER_JS: &str = r#"
           var joined = result.join(',');
           if (!connected || joined !== connected) {
             connected = joined;
+            provider.selectedAddress = result[0];
             // Deferred: a synchronous event inside the request re-enters the dApp's
             // connector before its promise resolves, which makes it request again.
-            setTimeout(function () { emit('accountsChanged', result); }, 0);
+            setTimeout(function () {
+              emit('accountsChanged', result);
+              invoke('eth_chainId').then(function (chainId) {
+                provider.chainId = chainId;
+                emit('chainChanged', chainId);
+                emit('connect', { chainId: chainId });
+              }).catch(function () {});
+            }, 0);
           }
         }
         return result;
