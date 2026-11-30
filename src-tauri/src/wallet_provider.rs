@@ -36,7 +36,10 @@ pub const LABEL_PREFIX: &str = "dapp-";
 const MAIN_LABEL: &str = "main";
 
 /// How long a request waits for the user before it is declined.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+///
+/// Generous on purpose: the user may take a while to reach the window, and an
+/// expired request is indistinguishable from a deliberate decline on the page side.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Requests kept at once; a page that floods the queue gets no more.
 const MAX_PENDING: usize = 5;
@@ -189,9 +192,15 @@ async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option
     let result = tokio::time::timeout(REQUEST_TIMEOUT, rx).await;
     pending().lock().unwrap().remove(&id);
     match result {
-        Ok(Ok(address)) => Ok(address),
+        Ok(Ok(address)) => {
+            tracing::info!(origin = %origin, granted = address.is_some(), "wallet request answered");
+            Ok(address)
+        }
         Ok(Err(_)) => Err("wallet_request: the request was dropped".into()),
-        Err(_) => Err("wallet_request: the request expired".into()),
+        Err(_) => {
+            tracing::warn!(origin = %origin, "wallet request expired before an answer");
+            Err("wallet_request: the request expired".into())
+        }
     }
 }
 
@@ -348,11 +357,22 @@ pub fn wallet_answer<R: Runtime>(
     }
     let request = pending().lock().unwrap().remove(&id);
     match request {
-        Some(request) => request
-            .answer
-            .send(address)
-            .map_err(|_| "wallet_answer: the page is gone".to_string()),
-        None => Err("wallet_answer: no such request".into()),
+        Some(request) => {
+            tracing::info!(
+                id = %id,
+                origin = %request.origin,
+                granted = address.is_some(),
+                "wallet request answered by the user"
+            );
+            request
+                .answer
+                .send(address)
+                .map_err(|_| "wallet_answer: the page is gone".to_string())
+        }
+        None => {
+            tracing::warn!(id = %id, "wallet_answer: the request is no longer waiting");
+            Err("wallet_answer: no such request".into())
+        }
     }
 }
 
