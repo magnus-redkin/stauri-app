@@ -44,6 +44,15 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 /// Requests kept at once; a page that floods the queue gets no more.
 const MAX_PENDING: usize = 5;
 
+/// How long after an explicit approval a repeated connection request from the
+/// same origin is answered with the approval just given.
+///
+/// Connectors ask twice in a row — Remix calls `enable()` and then the EIP-1193
+/// `request`, or `wallet_requestPermissions` and then `eth_requestAccounts`. The
+/// second prompt right after the first reads as "the wallet did not take my
+/// answer". Outside this window every connection request is asked again.
+const GRANT_GRACE: Duration = Duration::from_secs(60);
+
 /// Methods answered by forwarding to the chain, read-only.
 ///
 /// Nothing that signs, sends or changes state: a dApp that wants those asks for
@@ -132,6 +141,14 @@ fn forget(origin: &str) -> AppResult<()> {
     save_consents(&consents)
 }
 
+/// The account granted to this origin moments ago, if the approval is still
+/// within [`GRANT_GRACE`].
+fn granted_recently(origin: &str) -> Option<String> {
+    let consent = consent_for(origin)?;
+    let age = now_secs().saturating_sub(consent.approved_at);
+    (age < GRANT_GRACE.as_secs()).then_some(consent.address)
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -207,8 +224,11 @@ async fn wait_for_user(origin: &str, label: &str, method: &str) -> Result<Option
     // the command's future non-`Send`.
     let joined = {
         let map = pending().lock().unwrap();
+        // Same origin, not same method: a connector that sends
+        // `wallet_requestPermissions` and `eth_requestAccounts` together asks one
+        // question, and one dialog answers both.
         map.values()
-            .find(|p| p.origin == origin && p.method == method)
+            .find(|p| p.origin == origin)
             .map(|p| (p.id.clone(), p.answer.subscribe()))
     };
     if let Some((id, rx)) = joined {
@@ -366,7 +386,17 @@ async fn wallet_request<R: Runtime>(
         // another one. `eth_accounts` stays silent — that is the call wallets
         // answer without a prompt.
         "eth_requestAccounts" | "wallet_requestPermissions" => {
-            let approved = wait_for_user(&origin, window.label(), method).await?;
+            let approved = match granted_recently(&origin) {
+                Some(address) => {
+                    tracing::info!(
+                        origin = %origin,
+                        method,
+                        "dApp connection repeated right after the answer; reusing it"
+                    );
+                    Some(address)
+                }
+                None => wait_for_user(&origin, window.label(), method).await?,
+            };
             match approved {
                 Some(address) => {
                     remember(&origin, &address).map_err(|e| e.message)?;
@@ -606,6 +636,22 @@ mod tests {
             consent_for("https://remix.ethereum.org").unwrap().address,
             "0xabc"
         );
+        // The answer just given covers the connector's follow-up call; an approval
+        // from an earlier session does not.
+        assert_eq!(
+            granted_recently("https://remix.ethereum.org").as_deref(),
+            Some("0xabc")
+        );
+        let path = consents_path().unwrap();
+        let aged: Vec<Consent> = load_consents()
+            .into_iter()
+            .map(|c| Consent {
+                approved_at: now_secs() - GRANT_GRACE.as_secs() - 1,
+                ..c
+            })
+            .collect();
+        std::fs::write(&path, serde_json::to_vec(&aged).unwrap()).unwrap();
+        assert!(granted_recently("https://remix.ethereum.org").is_none());
         remember("https://remix.ethereum.org", "0xdef").unwrap();
         assert_eq!(load_consents().len(), 1, "one row per origin");
         assert_eq!(
@@ -614,6 +660,7 @@ mod tests {
         );
         forget("https://remix.ethereum.org").unwrap();
         assert!(consent_for("https://remix.ethereum.org").is_none());
+        assert!(granted_recently("https://remix.ethereum.org").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
