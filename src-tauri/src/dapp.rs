@@ -211,12 +211,21 @@ pub async fn open_dapp(app: tauri::AppHandle, url: String) -> AppResult<String> 
     // capability names one permission (`stauri-wallet:allow-wallet-request`);
     // every other command stays closed to a foreign page, and navigating away
     // from the origin drops the grant.
+    let origin = parsed.origin().ascii_serialization();
     let origin_pattern = wallet_origin_pattern(&parsed);
+    // The ACL matches the IPC request URL, not the page: on desktop Tauri sends
+    // it to `http://ipc.localhost` (and `ipc://localhost` on some platforms), so
+    // the page origin never appears there. Those two are granted for this window
+    // only, and `wallet_request` itself refuses a page whose origin differs from
+    // the one recorded when the window was opened.
     let capability = CapabilityBuilder::new(format!("dapp-wallet-{label}"))
         .window(label.clone())
         .local(false)
         .remote(origin_pattern.clone())
+        .remote("http://ipc.localhost/*".into())
+        .remote("ipc://localhost/*".into())
         .permission(crate::wallet_provider::PERMISSION);
+    crate::wallet_provider::remember_window_origin(&label, &origin);
     match app.add_capability(capability) {
         Ok(()) => tracing::info!(
             label = %label,

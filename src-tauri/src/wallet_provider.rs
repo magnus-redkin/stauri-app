@@ -127,6 +127,36 @@ struct Pending {
 }
 
 static PENDING: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
+
+/// Origin each dApp window was opened for, by window label.
+///
+/// The ACL sees the IPC request URL (`http://ipc.localhost/…`), not the page
+/// address, so a capability cannot be scoped to the page origin. The scoping is
+/// therefore done here: the command compares the window's current origin with
+/// the one recorded at creation, and a page that navigated elsewhere is refused.
+static WINDOW_ORIGINS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn window_origins() -> &'static Mutex<HashMap<String, String>> {
+    WINDOW_ORIGINS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Records the origin a dApp window was opened for.
+pub fn remember_window_origin(label: &str, origin: &str) {
+    window_origins()
+        .lock()
+        .unwrap()
+        .insert(label.to_string(), origin.to_string());
+}
+
+/// Whether the window is still on the origin it was opened for.
+fn origin_is_current(label: &str, origin: &str) -> bool {
+    window_origins()
+        .lock()
+        .unwrap()
+        .get(label)
+        .map(|recorded| recorded == origin)
+        .unwrap_or(false)
+}
 static COUNTER: OnceLock<Mutex<u64>> = OnceLock::new();
 
 fn pending() -> &'static Mutex<HashMap<String, Pending>> {
@@ -230,6 +260,14 @@ async fn wallet_request<R: Runtime>(
         .and_then(|m| m.as_str())
         .ok_or_else(|| "wallet_request: method is required".to_string())?;
     let origin = origin_of(&window);
+    if !origin_is_current(window.label(), &origin) {
+        tracing::warn!(
+            label = window.label(),
+            origin = %origin,
+            "dApp wallet request from an origin the window was not opened for"
+        );
+        return Err("wallet_request: this page is not allowed here".into());
+    }
     tracing::info!(
         label = window.label(),
         origin = %origin,
@@ -474,5 +512,13 @@ mod tests {
         assert!(authority
             .resolve_access("plugin:stauri-wallet|wallet_request", "dapp-test", "dapp-test", &elsewhere)
             .is_none());
+    }
+
+    #[test]
+    fn a_window_is_refused_after_it_leaves_its_origin() {
+        remember_window_origin("dapp-test-origin", "https://remix.ethereum.org");
+        assert!(origin_is_current("dapp-test-origin", "https://remix.ethereum.org"));
+        assert!(!origin_is_current("dapp-test-origin", "https://example.com"));
+        assert!(!origin_is_current("dapp-unknown", "https://remix.ethereum.org"));
     }
 }
