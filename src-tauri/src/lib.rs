@@ -168,6 +168,7 @@ pub fn run() {
             dapps::dapp_add,
             dapps::dapp_list,
             dapps::dapp_open,
+            dapps::dapp_theme_push,
             dapps::dapp_remove,
             wallet_provider::wallet_pending,
             wallet_provider::wallet_answer,

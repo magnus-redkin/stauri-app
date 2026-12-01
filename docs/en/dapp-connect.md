@@ -60,7 +60,9 @@ Implemented and exercised: `http_get_json` (Market), the notes functions (Notes)
 - Built with any framework into static files (`index.html`, JS, CSS); Market uses Svelte 5 + Vite.
 - Loaded from the dApp directory, not the network; the CSP forbids external scripts, fonts and the network; images only from explicitly allowed hosts (CoinGecko's coin images).
 - Bridge: `postMessage` with `call`, `getState`, `close`; results are JSON. No `invoke()`, `window.__TAURI__` or Stauri DOM access.
-- Theme: Stauri passes CSS tokens so the plugin looks native; Market repeats them in `app.css`.
+- Theme: the host sends the **token values**, not a theme name, and the plugin UI uses the same `var(--…)` as Stauri. Three paths, one contract: `?theme=<name>` in the frame URL (read by the first script, so the first paint is themed), a `postMessage` `{ protocol: 2, type: 'theme', theme, tokens }` after the frame loads and on every theme change, and `call({ function: 'theme' })` through the bridge for a UI that mounts later. Rust answers that call from a cache the application window fills whenever the theme changes, because the tokens exist only in the document's computed style.
+
+    The plugin verifies `event.source === window.parent` and applies `tokens` to `document.documentElement.style`; it never decides which palette to use, so a theme added to Stauri reaches every plugin without a change in it.
 
 ## 6. Developing a plugin
 

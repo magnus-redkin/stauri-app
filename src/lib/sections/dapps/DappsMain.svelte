@@ -48,6 +48,25 @@
   } from '$lib/stores/communitiesStore.svelte';
   import JoinCommunity from './JoinCommunity.svelte';
   import { pluginsState, addDapp, closeDapp, removeDapp, PLUGIN_EXAMPLES } from '$lib/stores/pluginsStore.svelte';
+  import { sendTheme } from '$lib/utils/pluginTheme';
+  import { uiState } from '$lib/stores/uiStore.svelte';
+
+  /**
+   * The live plugin frame.
+   *
+   * The theme reaches it twice: `onload` for the first paint, and this effect
+   * for every change made in Settings while the frame is up. A frame created
+   * afterwards reads `?theme=` from its URL, which the store appends.
+   */
+  let frameEl: HTMLIFrameElement | null = null;
+
+  $effect(() => {
+    // Dependencies, read on purpose: the effect runs on a theme change and on a
+    // new frame, and does nothing before the element exists.
+    void uiState.theme;
+    void pluginsState.frameUrl;
+    if (frameEl) sendTheme(frameEl);
+  });
 
   const entries = $derived(filteredEntries());
 
@@ -155,10 +174,12 @@
       </div>
       {#if pluginsState.frameUrl}
         <iframe
+          bind:this={frameEl}
           class="flex-1 w-full border-0 bg-background"
           src={pluginsState.frameUrl}
           title={pluginsState.selected.name}
           sandbox="allow-scripts allow-forms allow-same-origin"
+          onload={() => frameEl && sendTheme(frameEl)}
         ></iframe>
       {:else}
         <p class="p-4 text-muted-foreground text-sm">{i18n.t('Opening...')}</p>

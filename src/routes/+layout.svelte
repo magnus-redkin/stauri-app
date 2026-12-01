@@ -1,7 +1,17 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
+  import { uiState } from "$lib/stores/uiStore.svelte";
+  import { publishTheme } from "$lib/utils/pluginTheme";
   let { children } = $props();
+
+  // The plugin bridge answers `theme` from Rust, which cannot read CSS: the
+  // document pushes the computed tokens whenever the theme changes. The dApps
+  // section may not even be open, so this lives at the root.
+  $effect(() => {
+    void uiState.theme;
+    void publishTheme();
+  });
 
   /**
    * Suppresses the webview's built-in context menu (Back, Reload, Inspect).

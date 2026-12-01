@@ -10,6 +10,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { i18n } from '$lib/i18n';
 import { formatError } from '$lib/utils/errors';
 import { warn } from '$lib/utils/log';
+import { withTheme } from '$lib/utils/pluginTheme';
 
 /** One row of the section. Matches `DappEntry` in `src-tauri/src/dapps.rs`. */
 export interface DappEntry {
@@ -159,7 +160,7 @@ export async function openDapp(entry: DappEntry): Promise<void> {
       return;
     }
     pluginsState.frameUrl = '';
-    pluginsState.frameUrl = await invoke<string>('dapp_open', { id: entry.id });
+    pluginsState.frameUrl = withTheme(await invoke<string>('dapp_open', { id: entry.id }));
     pluginsState.selected = entry;
   } catch (e) {
     pluginsState.error = formatError(e);

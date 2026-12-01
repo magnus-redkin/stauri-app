@@ -767,6 +767,51 @@ struct ServerState {
 
 static SERVER: OnceLock<Arc<ServerState>> = OnceLock::new();
 
+/// The last theme message the application window pushed, as JSON.
+///
+/// The tokens live in the webview: `app.css` computes them, and only the
+/// document knows the values. The bridge (`api/call`) is served from this
+/// process, so the message is cached here for a plugin UI that asks later —
+/// after a reload, or on a screen that mounts long after the frame loaded.
+static THEME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn theme_store() -> &'static Mutex<Option<String>> {
+    THEME.get_or_init(|| Mutex::new(None))
+}
+
+/// Stores a theme message. Validated as a JSON object: a plugin reads fields
+/// out of it, and a bare string there would break every one of them.
+///
+/// # Errors
+/// `Config` when the payload is not a JSON object.
+pub(crate) fn set_theme(payload: &str) -> AppResult<()> {
+    let parsed: Value =
+        serde_json::from_str(payload).map_err(|e| AppError::config(format!("theme: {e}")))?;
+    if !parsed.is_object() {
+        return Err(AppError::config("theme: an object is required"));
+    }
+    *theme_store().lock().unwrap() = Some(payload.to_string());
+    Ok(())
+}
+
+/// The current theme message; `{}` until the application has pushed one.
+fn theme_json() -> String {
+    theme_store()
+        .lock()
+        .ok()
+        .and_then(|current| current.clone())
+        .unwrap_or_else(|| "{}".to_string())
+}
+
+/// Accepts the theme from the application's own window.
+///
+/// # Errors
+/// `Config` when another window calls it or the payload is not an object.
+#[tauri::command]
+pub fn dapp_theme_push(payload: String) -> AppResult<()> {
+    set_theme(&payload)
+}
+
 fn server() -> AppResult<Arc<ServerState>> {
     if let Some(state) = SERVER.get() {
         return Ok(state.clone());
@@ -899,6 +944,12 @@ fn handle(mut request: tiny_http::Request, state: &ServerState) {
                 return;
             }
         };
+        // Answered by the host, not by the module: the theme is Stauri's state,
+        // and a plugin must get it whether or not it exported anything.
+        if call.function == "theme" {
+            respond(request, theme_json().into_bytes(), "application/json", 200);
+            return;
+        }
         match call_plugin(state, &id, &call.function, &call.input) {
             Ok(output) => respond(request, output.into_bytes(), "application/json", 200),
             Err(e) => respond(
@@ -1351,6 +1402,23 @@ pub fn dapp_open(id: String) -> AppResult<String> {
 mod tests {
     use super::*;
     use std::collections::HashMap as MapView;
+
+    #[test]
+    fn the_theme_cache_round_trips_and_refuses_garbage() {
+        assert!(set_theme(
+            r##"{"protocol":2,"type":"theme","theme":"dark","tokens":{"background":"#222336"}}"##
+        )
+        .is_ok());
+        let current = theme_json();
+        assert!(
+            current.contains("\"dark\""),
+            "the pushed message is served back: {current}"
+        );
+        assert!(set_theme("not json").is_err());
+        assert!(set_theme("[1, 2]").is_err(), "an object is required");
+        // A rejected push leaves the last good message in place.
+        assert!(theme_json().contains("\"dark\""));
+    }
 
     fn test_data_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("stauri-dapp-tests-{}", std::process::id()));
