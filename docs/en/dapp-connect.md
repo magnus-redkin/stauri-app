@@ -209,3 +209,38 @@ warning and the plugin blocks the button; it is nobody's wallet problem.
 - `.stateofus.eth` is not part of this plugin: Stauri registers it through its own
   screen and the Status registrar.
 - Renewals, records and name management are not implemented yet.
+
+## 14. The wallet in a dApp window (EIP-1193)
+
+A dApp opened from the Home list runs in its own window with `window.ethereum`
+injected before the page's scripts. It is not a plugin and needs no manifest: the
+page talks to the wallet the way MetaMask taught it to, and Stauri answers, not
+the page.
+
+| Method | What happens |
+|---|---|
+| `eth_chainId`, `net_version` | the active network, without a prompt |
+| `eth_accounts` | the account granted to this origin; `[]` before a connection |
+| `eth_requestAccounts`, `wallet_requestPermissions` | the dialog, every time; it shows the account already granted and offers another |
+| `wallet_switchEthereumChain` | the active chain only; another one is refused with code `4902`, because switching means a logout and a backend restart |
+| `eth_getBalance`, `eth_call`, `eth_getCode`, `eth_getBlockByNumber`, `eth_estimateGas`, `eth_gasPrice`, `eth_blockNumber`, … | forwarded to the chain through the application's RPC forwarder |
+| `personal_sign` | the dialog shows the text, then the profile password; the page gets the EIP-191 signature |
+| `eth_sendTransaction` | the dialog shows recipient, amount, fee and calldata, then the password; the transaction is built, signed and sent by Stauri |
+| anything else | JSON-RPC error `4200` — the page sees a refusal, not a hang |
+
+What the page never receives: the password, a way to sign bytes of its choosing
+without the dialog, or the seed phrase. The account it gets is the one the user
+granted for that origin; a request naming another address is refused with
+`4100`. A decline is `4001`.
+
+Two details are the wallet's own, not the page's: the password is asked for every
+signature, and a transaction's nonce, gas and gas price come from the node while
+the transaction is built for the dialog — so the fee shown is the fee charged.
+
+`personal_sign` accepts both parameter orders (`[data, address]` as EIP-1193
+defines and the `[address, data]` some older clients send) and plain text as well
+as hex. The signatures are EIP-191 version 0x45 — the same bytes every wallet
+signs for the same text.
+
+`eth_signTypedData_v4` is not implemented yet: it would sign a structure the page
+defines, which needs its own confirmation view rather than a text box.

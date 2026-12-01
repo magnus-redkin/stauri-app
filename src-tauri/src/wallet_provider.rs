@@ -33,7 +33,7 @@ pub const LABEL_PREFIX: &str = "dapp-";
 
 /// Label of the window that may answer requests. It is the only one with the
 /// application's own interface, and it holds no foreign page.
-const MAIN_LABEL: &str = "main";
+pub(crate) const MAIN_LABEL: &str = "main";
 
 /// How long a request waits for the user before it is declined.
 ///
@@ -184,7 +184,8 @@ static PENDING: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
 fn origin_is_acceptable(origin: &str) -> bool {
     match url::Url::parse(origin) {
         Ok(url) => {
-            matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty())
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some_and(|h| !h.is_empty())
         }
         Err(_) => false,
     }
@@ -303,7 +304,10 @@ async fn first_account() -> Option<String> {
         .await
         .ok()?;
     accounts.as_array()?.iter().find_map(|account| {
-        let chat = account.get("chat").and_then(|c| c.as_bool()).unwrap_or(false);
+        let chat = account
+            .get("chat")
+            .and_then(|c| c.as_bool())
+            .unwrap_or(false);
         if chat {
             return None;
         }
@@ -446,6 +450,43 @@ async fn wallet_request<R: Runtime>(
                 }
                 None => Err("wallet_switchEthereumChain: chainId is required".into()),
             }
+        }
+        // Signing and sending. The page gets the account it was granted; the
+        // bytes, the fee and the password live in the dialog (`wallet_sign`).
+        "personal_sign" => {
+            let Some(consent) = consent_for(&origin) else {
+                return Ok(serde_json::json!({
+                    "error": { "code": 4100, "message": "connect the wallet first" }
+                })
+                .to_string());
+            };
+            let params = parsed
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            Ok(
+                crate::wallet_sign::personal_sign(&origin, &consent.address, &params)
+                    .await
+                    .to_string(),
+            )
+        }
+        "eth_sendTransaction" => {
+            let Some(consent) = consent_for(&origin) else {
+                return Ok(serde_json::json!({
+                    "error": { "code": 4100, "message": "connect the wallet first" }
+                })
+                .to_string());
+            };
+            let params = parsed
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            let chain = crate::config::load_config().chain_id();
+            Ok(
+                crate::wallet_sign::send_transaction(&origin, chain, &consent.address, &params)
+                    .await
+                    .to_string(),
+            )
         }
         // Read-only: forwarded to the chain through the application's RPC
         // forwarder, which is where the proxy, the provider and the network live.
@@ -616,7 +657,13 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            let id = pending().lock().unwrap().keys().next().cloned().expect("queued");
+            let id = pending()
+                .lock()
+                .unwrap()
+                .keys()
+                .next()
+                .cloned()
+                .expect("queued");
             let request = pending().lock().unwrap().remove(&id).unwrap();
             request.answer.send(Some("0xabc".into())).unwrap();
             assert_eq!(waiting.await.unwrap().unwrap(), Some("0xabc".to_string()));
@@ -626,7 +673,8 @@ mod tests {
 
     #[test]
     fn consents_round_trip() {
-        let dir = std::env::temp_dir().join(format!("stauri-wallet-consents-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("stauri-wallet-consents-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         crate::appdirs::set_data_dir(dir.clone());
@@ -676,10 +724,15 @@ mod tests {
         use tauri_utils::acl::resolved::Resolved;
         use tauri_utils::platform::Target;
 
-        let acl: BTreeMap<String, Manifest> =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json")))
-                .expect("generated ACL parses");
-        assert!(acl.contains_key("stauri-wallet"), "the plugin manifest is present");
+        let acl: BTreeMap<String, Manifest> = serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/acl-manifests.json"
+        )))
+        .expect("generated ACL parses");
+        assert!(
+            acl.contains_key("stauri-wallet"),
+            "the plugin manifest is present"
+        );
 
         let file = CapabilityBuilder::new("dapp-wallet-test")
             .window("dapp-test")
@@ -703,18 +756,30 @@ mod tests {
             "dapp-test",
             &origin,
         );
-        assert!(allowed.is_some(), "wallet_request must be allowed for the granted origin");
+        assert!(
+            allowed.is_some(),
+            "wallet_request must be allowed for the granted origin"
+        );
 
         // And nothing else, and no other origin.
-        assert!(authority
-            .resolve_access("dapp_install", "dapp-test", "dapp-test", &origin)
-            .is_none());
+        assert!(
+            authority
+                .resolve_access("dapp_install", "dapp-test", "dapp-test", &origin)
+                .is_none()
+        );
         let elsewhere = Origin::Remote {
             url: "https://example.com/".parse().unwrap(),
         };
-        assert!(authority
-            .resolve_access("plugin:stauri-wallet|wallet_request", "dapp-test", "dapp-test", &elsewhere)
-            .is_none());
+        assert!(
+            authority
+                .resolve_access(
+                    "plugin:stauri-wallet|wallet_request",
+                    "dapp-test",
+                    "dapp-test",
+                    &elsewhere
+                )
+                .is_none()
+        );
     }
 
     #[test]
@@ -738,9 +803,11 @@ mod tests {
         use tauri_utils::acl::resolved::Resolved;
         use tauri_utils::platform::Target;
 
-        let acl: BTreeMap<String, Manifest> =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json")))
-                .expect("generated ACL parses");
+        let acl: BTreeMap<String, Manifest> = serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/acl-manifests.json"
+        )))
+        .expect("generated ACL parses");
         let file = CapabilityBuilder::new("dapp-wallet-test")
             .window("dapp-test")
             .local(true)
@@ -760,21 +827,33 @@ mod tests {
         let command = "plugin:stauri-wallet|wallet_request";
         for (index, origin) in [
             Origin::Local,
-            Origin::Remote { url: "https://app.remix.live/".parse().unwrap() },
-            Origin::Remote { url: "https://remix.ethereum.org/".parse().unwrap() },
-            Origin::Remote { url: "http://ipc.localhost/".parse().unwrap() },
-            Origin::Remote { url: "ipc://localhost/".parse().unwrap() },
+            Origin::Remote {
+                url: "https://app.remix.live/".parse().unwrap(),
+            },
+            Origin::Remote {
+                url: "https://remix.ethereum.org/".parse().unwrap(),
+            },
+            Origin::Remote {
+                url: "http://ipc.localhost/".parse().unwrap(),
+            },
+            Origin::Remote {
+                url: "ipc://localhost/".parse().unwrap(),
+            },
         ]
         .into_iter()
         .enumerate()
         {
             assert!(
-                authority.resolve_access(command, "dapp-test", "dapp-test", &origin).is_some(),
+                authority
+                    .resolve_access(command, "dapp-test", "dapp-test", &origin)
+                    .is_some(),
                 "wallet_request must be allowed for origin #{index}"
             );
         }
-        assert!(authority
-            .resolve_access("dapp_install", "dapp-test", "dapp-test", &Origin::Local)
-            .is_none());
+        assert!(
+            authority
+                .resolve_access("dapp_install", "dapp-test", "dapp-test", &Origin::Local)
+                .is_none()
+        );
     }
 }

@@ -77,6 +77,7 @@ mod sysproxy;
 mod transfer;
 mod updater;
 mod wallet_provider;
+mod wallet_sign;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -170,6 +171,8 @@ pub fn run() {
             dapps::dapp_remove,
             wallet_provider::wallet_pending,
             wallet_provider::wallet_answer,
+            wallet_sign::wallet_sign_pending,
+            wallet_sign::wallet_sign_answer,
             wallet_provider::wallet_consents,
             wallet_provider::wallet_forget,
             dapps::dapp_check_updates,
