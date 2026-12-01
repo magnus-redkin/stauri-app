@@ -2216,11 +2216,11 @@ onSave={() => {
           scrolling that grows longer than the panel gets it here, and no new section
           has to check this.
         -->
-        <Pane defaultSize={30} minSize={20} class="h-full overflow-hidden border-r border-border">
+        <Pane defaultSize={30} minSize={20} class="h-full overflow-hidden">
    {@render leftPane()}
         </Pane>
 
-        <PaneResizer class="w-1 bg-border hover:bg-primary transition-colors cursor-col-resize" />
+        <PaneResizer class="pane-resizer" />
 
         <Pane defaultSize={70} class="h-full overflow-hidden bg-card">
    {@render rightPane()}

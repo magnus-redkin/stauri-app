@@ -305,3 +305,34 @@ html, body {
     color: var(--info);
   }
 }
+
+/* =========================================
+   Разделитель панелей
+   =========================================
+   Линия в один пиксель, как в Remix и Etherscan; под курсором она
+   утолщается. Утолщение — тень, а не ширина: панели не дёргаются, когда
+   мышь проходит над разделителем.
+   Область захвата шире линии (`::before`): в один пиксель мышью не попасть,
+   а сама линия остаётся тонкой. */
+.pane-resizer {
+  position: relative;
+  flex: 0 0 1px;
+  width: 1px;
+  background: var(--border);
+  cursor: col-resize;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.pane-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.pane-resizer:hover,
+.pane-resizer[data-active] {
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
