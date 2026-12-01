@@ -55,41 +55,14 @@ html, body {
 
 /* Native controls follow the theme: scrollbars, selects, date pickers. */
 :root,
+[data-theme="dark"] {
+  color-scheme: dark;
+}
 [data-theme="maroon"],
 [data-theme="light"],
 [data-theme="green"],
 [data-theme="blue"] {
   color-scheme: light;
-}
-[data-theme="dark"] {
-  --background: #222336;
-  --foreground: #e6e8f2;
-  --card: #2a2c3f;
-  --card-foreground: #e6e8f2;
-  --popover: #2a2c3f;
-  --popover-foreground: #e6e8f2;
-  --primary: #64c4ff;
-  --primary-foreground: #0f1a2b;
-  --secondary: #333446;
-  --secondary-foreground: #e6e8f2;
-  --muted: #333446;
-  --muted-foreground: #9fa4b8;
-  --accent: #333446;
-  --accent-foreground: #8cc8ff;
-  --destructive: #f87171;
-  --destructive-foreground: #2a0e10;
-  --success: #4ade80;
-  --success-foreground: #0f1a12;
-  --warning: #fbbf24;
-  --warning-foreground: #1f1600;
-  --info: #64c4ff;
-  --info-foreground: #0f1a2b;
-  --surface: #2a2c3f;
-  --surface-raised: #333446;
-  --overlay: rgb(0 0 0 / 0.55);
-  --border: #434454;
-  --input: #434454;
-  --ring: #64c4ff;
 }
 
 /* =========================================
@@ -161,37 +134,37 @@ html, body {
 }
 
 /* =========================================
-   DARK — тёмная
+   DARK — тёмная в духе Remix Dim (по умолчанию)
    ========================================= */
 [data-theme="dark"] {
-  --background: #1a1a1a;
-  --foreground: #fdfbf7;
-  --card: #262626;
-  --card-foreground: #fdfbf7;
-  --popover: #262626;
-  --popover-foreground: #fdfbf7;
-  --primary: #a83232;
-  --primary-foreground: #ffffff;
-  --secondary: #333333;
-  --secondary-foreground: #fdfbf7;
-  --muted: #333333;
-  --muted-foreground: #a3a3a3;
-  --accent: #333333;
-  --accent-foreground: #a83232;
-  --destructive: #7f1d1d;
-  --destructive-foreground: #ffffff;
-  --success: #22c55e;
-  --success-foreground: #0a0a0a;
-  --warning: #f97316;
-  --warning-foreground: #0a0a0a;
-  --info: #3b82f6;
-  --info-foreground: #0a0a0a;
-  --surface: #333333;
-  --surface-raised: #262626;
-  --overlay: rgb(0 0 0 / 0.5);
-  --border: #404040;
-  --input: #404040;
-  --ring: #a83232;
+  --background: #222336;
+  --foreground: #e6e8f2;
+  --card: #2a2c3f;
+  --card-foreground: #e6e8f2;
+  --popover: #2a2c3f;
+  --popover-foreground: #e6e8f2;
+  --primary: #64c4ff;
+  --primary-foreground: #0f1a2b;
+  --secondary: #333446;
+  --secondary-foreground: #e6e8f2;
+  --muted: #333446;
+  --muted-foreground: #9fa4b8;
+  --accent: #333446;
+  --accent-foreground: #8cc8ff;
+  --destructive: #f87171;
+  --destructive-foreground: #2a0e10;
+  --success: #4ade80;
+  --success-foreground: #0f1a12;
+  --warning: #fbbf24;
+  --warning-foreground: #1f1600;
+  --info: #64c4ff;
+  --info-foreground: #0f1a2b;
+  --surface: #2a2c3f;
+  --surface-raised: #333446;
+  --overlay: rgb(0 0 0 / 0.55);
+  --border: #434454;
+  --input: #434454;
+  --ring: #64c4ff;
 }
 
 /* =========================================
