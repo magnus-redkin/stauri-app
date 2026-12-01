@@ -8,7 +8,9 @@
 //! The plugin polls [`status`] through `ens_request_status`; the password never
 //! leaves this module and is dropped when the task ends.
 
+use crate::core::backend::Backend;
 use crate::core::error::{AppError, AppResult};
+use crate::ens;
 use crate::ens_eth;
 use serde::Serialize;
 use std::sync::{Mutex, OnceLock};
@@ -24,6 +26,14 @@ pub const CHAIN: u64 = ens_eth::CHAIN_MAINNET;
 /// The longest term the interface offers, in years.
 pub const MAX_YEARS: u32 = 10;
 
+/// A name under the ENS controller (`name.eth`): bought with ETH, locked for
+/// the chosen term, paid up front.
+pub const DOMAIN_ETH: &str = "eth";
+
+/// A name under the Status registrar (`name.stateofus.eth`): bought with SNT
+/// through the wallet Router, registered for a year at a time.
+pub const DOMAIN_STATEFUS: &str = "stateofus";
+
 /// A request as the confirmation dialog and the plugin see it.
 #[derive(Debug, Clone, Serialize)]
 pub struct EnsRequestView {
@@ -34,6 +44,10 @@ pub struct EnsRequestView {
     /// `awaiting`, `committing`, `waiting`, `registering`, `done`, `failed` or
     /// `cancelled`.
     pub state: String,
+    /// `eth` or `stateofus`.
+    pub domain: String,
+    /// What the price is denominated in: `ETH` or `SNT`.
+    pub currency: String,
     pub account: String,
     /// The last transaction hash: the register one once it is sent, the commit
     /// one while waiting.
@@ -50,6 +64,7 @@ struct EnsRequest {
     name: String,
     years: u32,
     state: String,
+    domain: String,
     account: String,
     tx: String,
     error: String,
@@ -84,6 +99,12 @@ fn view(request: &EnsRequest) -> EnsRequestView {
         name: request.name.clone(),
         years: request.years,
         state: request.state.clone(),
+        domain: request.domain.clone(),
+        currency: if request.domain == DOMAIN_STATEFUS {
+            "SNT".to_string()
+        } else {
+            "ETH".to_string()
+        },
         account: request.account.clone(),
         tx: request.tx.clone(),
         error: request.error.clone(),
@@ -105,17 +126,37 @@ fn update(id: &str, change: impl FnOnce(&mut EnsRequest)) {
 ///
 /// # Errors
 /// `Config` for a bad name or term.
-pub fn create(name: &str, years: u32) -> AppResult<String> {
-    let label = ens_eth::label_of(name)?;
+pub fn create(name: &str, years: u32, domain: &str) -> AppResult<String> {
+    let domain = match domain {
+        DOMAIN_STATEFUS => DOMAIN_STATEFUS,
+        DOMAIN_ETH | "" => DOMAIN_ETH,
+        other => {
+            return Err(AppError::config(format!(
+                "неизвестный домен имени: {other}"
+            )));
+        }
+    };
+    // The two registrars have different rules, and each is checked by its own
+    // validator: a name that passes one may be refused by the other.
+    let name = if domain == DOMAIN_STATEFUS {
+        ens::validate_username(name)?;
+        name.trim().to_string()
+    } else {
+        ens_eth::label_of(name)?
+    };
+    // The Status registrar registers for a year at a time; the term is the
+    // controller's own parameter and means nothing there.
+    let years = if domain == DOMAIN_STATEFUS { 1 } else { years };
     if years == 0 || years > MAX_YEARS {
         return Err(AppError::config("срок аренды: от 1 до 10 лет"));
     }
     let id = new_id();
     requests().lock().unwrap().push(EnsRequest {
         id: id.clone(),
-        name: label,
+        name,
         years,
         state: "awaiting".into(),
+        domain: domain.to_string(),
         account: String::new(),
         tx: String::new(),
         error: String::new(),
@@ -206,6 +247,10 @@ fn fail(id: &str, message: String) {
 }
 
 async fn run(id: String, name: String, years: u32, account: String, password: String) {
+    let domain = status(&id).map(|r| r.domain).unwrap_or_default();
+    if domain == DOMAIN_STATEFUS {
+        return run_stateofus(id, name, account, password).await;
+    }
     let quote = match ens_eth::quote(CHAIN, &name, years).await {
         Ok(quote) => quote,
         Err(e) => return fail(&id, e.message),
@@ -271,6 +316,57 @@ async fn run(id: String, name: String, years: u32, account: String, password: St
     }
 }
 
+/// Registers `name.stateofus.eth`: quote, then the wallet Router, then the
+/// profile row.
+///
+/// The price is read again before the transaction, exactly as the `.eth` path
+/// does: the registrar decides the amount, and any other figure would be
+/// rejected by the contract.
+async fn run_stateofus(id: String, name: String, account: String, password: String) {
+    let quote = match ens::get_ens_quote(CHAIN, account.clone(), name.clone()).await {
+        Ok(quote) => quote,
+        Err(e) => return fail(&id, e.message),
+    };
+    if !quote.available {
+        return fail(&id, "имя занято".into());
+    }
+    update(&id, |r| r.state = "registering".into());
+    let result = match ens::register_ens_name(ens::EnsRegisterRequest {
+        chain_id: CHAIN,
+        from: account,
+        username: name,
+        password,
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => return fail(&id, e.message),
+    };
+    update(&id, |r| r.tx = result.tx_hash.clone());
+
+    // On chain is not the same as in the profile: `ens_getEnsUsernames` reads
+    // its own table, and without this row the name is invisible to the app and
+    // to contacts. Both writes are best effort — the transaction is already
+    // sent, and repeating it over a bookkeeping failure would cost real money.
+    let backend = Backend::new();
+    if let Err(e) = backend
+        .call("ens_add", serde_json::json!([CHAIN, result.full_name]))
+        .await
+    {
+        tracing::warn!(name = %result.full_name, error = %e.message, "ens: name not recorded in the profile");
+    }
+    if let Err(e) = backend
+        .call(
+            "wakuext_sendContactUpdates",
+            serde_json::json!([result.full_name, "", "primary"]),
+        )
+        .await
+    {
+        tracing::warn!(name = %result.full_name, error = %e.message, "ens: contacts were not told about the name");
+    }
+    update(&id, |r| r.state = "done".into());
+}
+
 // ---------- Commands ----------
 
 /// Requests waiting for the user's confirmation.
@@ -319,7 +415,7 @@ mod tests {
 
     #[test]
     fn a_request_is_queued_and_listed() {
-        let id = create("stauri-test-queue", 1).unwrap();
+        let id = create("stauri-test-queue", 1, DOMAIN_ETH).unwrap();
         assert!(list().iter().any(|r| r.id == id && r.state == "awaiting"));
         assert_eq!(status(&id).unwrap().years, 1);
         cancel(&id).unwrap();
@@ -329,14 +425,28 @@ mod tests {
 
     #[test]
     fn a_bad_name_or_term_is_refused() {
-        assert!(create("ab", 1).is_err());
-        assert!(create("stauri", 0).is_err());
-        assert!(create("stauri", 11).is_err());
+        assert!(create("ab", 1, DOMAIN_ETH).is_err());
+        assert!(create("stauri", 0, DOMAIN_ETH).is_err());
+        assert!(create("stauri", 11, DOMAIN_ETH).is_err());
+        assert!(
+            create("stauri", 1, "unknown").is_err(),
+            "a domain the queue cannot register is refused, not guessed at"
+        );
+    }
+
+    #[test]
+    fn a_stateofus_request_is_quoted_in_snt_for_one_year() {
+        let id = create("stauri-test-status", 5, DOMAIN_STATEFUS).unwrap();
+        let view = status(&id).unwrap();
+        assert_eq!(view.domain, DOMAIN_STATEFUS);
+        assert_eq!(view.currency, "SNT");
+        assert_eq!(view.years, 1, "the Status registrar takes a year at a time");
+        cancel(&id).unwrap();
     }
 
     #[test]
     fn confirming_needs_an_address_and_a_password() {
-        let id = create("stauri-test-confirm", 1).unwrap();
+        let id = create("stauri-test-confirm", 1, DOMAIN_ETH).unwrap();
         assert!(confirm(&id, "not-an-address", "pw").is_err());
         assert!(confirm(&id, "0x000000000000000000000000000000000000dEaD", "").is_err());
         // Still awaiting: the failed attempts changed nothing.

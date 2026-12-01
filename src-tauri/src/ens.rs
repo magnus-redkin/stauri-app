@@ -137,7 +137,7 @@ pub struct EnsQuote {
 /// `ErrorKind::Config` for an empty name, a length outside 3..=31, a leading or
 /// trailing hyphen, or a character outside lowercase letters, digits and
 /// hyphens.
-fn validate_username(username: &str) -> AppResult<()> {
+pub(crate) fn validate_username(username: &str) -> AppResult<()> {
     let name = username.trim();
     if name.is_empty() {
         return Err(AppError::config("name is required"));

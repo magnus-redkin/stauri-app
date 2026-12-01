@@ -208,8 +208,12 @@ warning and the plugin blocks the button; it is nobody's wallet problem.
   networks.
 - Labels follow the purchase script: 3–63 lowercase latin letters, digits or hyphens,
   no leading or trailing hyphen.
-- `.stateofus.eth` is not part of this plugin: Stauri registers it through its own
-  screen and the Status registrar.
+- `.stateofus.eth` is part of the same screen now: the domain is chosen in the
+  plugin, and the host registers the name through the Status registrar — paid in
+  SNT through the wallet router, for a year at a time. The plugin's quote can
+  answer ownership only (the router's price needs the paying account, and reads
+  it in Stauri's dialog); after the transaction the name is recorded in the
+  profile and pushed to contacts.
 - Renewals, records and name management are not implemented yet.
 
 ## 14. The wallet in a dApp window (EIP-1193)

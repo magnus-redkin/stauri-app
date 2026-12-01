@@ -1,11 +1,14 @@
 <script lang="ts">
   /**
-   * The confirmation Stauri shows when a dApp asks to register an `.eth` name.
+   * The confirmation Stauri shows when a dApp asks to register a name.
    *
-   * The plugin names only the intent; the account, the price and the password
-   * are the application's. The dialog reads the price itself, warns when the
+   * Two domains share the dialog, because from the user's side it is one
+   * decision: `name.eth` is bought from the ENS controller with ETH, and
+   * `name.stateofus.eth` from the Status registrar with SNT. The plugin names
+   * only the intent; the account, the price and the password are the
+   * application's. The dialog reads the price itself, warns when the `.eth`
    * registrar refuses the controller (a contract-level refusal, not a wallet
-   * problem), and hands the request to `ens_confirm_request`, which runs both
+   * problem), and hands the request to `ens_confirm_request`, which runs the
    * transactions in the background.
    */
   import { onMount } from 'svelte';
@@ -20,11 +23,23 @@
     name: string;
     years: number;
     state: string;
+    /** `eth` or `stateofus`. */
+    domain: string;
+    /** `ETH` or `SNT`. */
+    currency: string;
     account: string;
     tx: string;
     error: string;
     ready_at: number;
     created_at: number;
+  }
+
+  /** The Status registrar's quote: price in SNT, fee in wei, ownership. */
+  interface StateofusQuote {
+    available: boolean;
+    price: string;
+    fee: string | null;
+    owner: string;
   }
 
   interface EthQuote {
@@ -39,6 +54,7 @@
 
   let request = $state<EnsRequest | null>(null);
   let quote = $state<EthQuote | null>(null);
+  let statusQuote = $state<StateofusQuote | null>(null);
   let quoteError = $state('');
   let account = $state('');
   let password = $state('');
@@ -64,19 +80,49 @@
   async function show(next: EnsRequest): Promise<void> {
     request = next;
     quote = null;
+    statusQuote = null;
     quoteError = '';
     error = '';
     password = '';
     account = account || walletState.address || walletState.addresses[0] || '';
+    await refreshQuote();
+  }
+
+  /**
+   * Reads the price for the chosen domain.
+   *
+   * `.eth` needs no account; `.stateofus.eth` is priced by the wallet Router,
+   * which quotes for the paying address — so that quote is read again whenever
+   * the account changes.
+   */
+  async function refreshQuote(): Promise<void> {
+    if (!request) return;
+    quoteError = '';
     try {
-      quote = await invoke<EthQuote>('get_ens_eth_quote', {
-        name: next.name,
-        years: next.years,
-      });
+      if (request.domain === 'stateofus') {
+        statusQuote = await invoke<StateofusQuote>('get_ens_quote', {
+          chainId: 1,
+          from: account,
+          username: request.name,
+        });
+      } else {
+        quote = await invoke<EthQuote>('get_ens_eth_quote', {
+          name: request.name,
+          years: request.years,
+        });
+      }
     } catch (e) {
       quoteError = formatError(e, i18n.t('Failed to check the name'));
     }
   }
+
+  /** The button waits for the quote that belongs to this domain. */
+  const ready = $derived(
+    request !== null &&
+      (request.domain === 'stateofus'
+        ? !!statusQuote?.available
+        : !!quote?.available && !!quote?.controller_ok),
+  );
 
   async function confirm(): Promise<void> {
     if (!request) return;
@@ -120,11 +166,31 @@
         {i18n.t('A dApp asks to register a name')}
       </h2>
       <p class="mt-1 text-sm text-muted-foreground">
-        {request.name}.eth · {request.years} {i18n.t('years')}
+        {#if request.domain === 'stateofus'}
+          {request.name}.stateofus.eth · SNT
+        {:else}
+          {request.name}.eth · {request.years} {i18n.t('years')}
+        {/if}
       </p>
 
       {#if quoteError}
         <p class="mt-3 text-sm text-destructive">{quoteError}</p>
+      {:else if request.domain === 'stateofus'}
+        {#if !statusQuote}
+          <p class="mt-3 text-sm text-muted-foreground">{i18n.t('Checking the price…')}</p>
+        {:else}
+          <p class="mt-3 text-sm text-foreground">
+            {i18n.t('Price')}: <span class="font-mono">{ether(statusQuote.price)} SNT</span>
+          </p>
+          {#if statusQuote.fee}
+            <p class="mt-1 text-sm text-muted-foreground">
+              {i18n.t('Network fee')}: <span class="font-mono">{ether(statusQuote.fee)} ETH</span>
+            </p>
+          {/if}
+          {#if !statusQuote.available}
+            <p class="mt-2 text-sm text-destructive">{i18n.t('This name is taken')}</p>
+          {/if}
+        {/if}
       {:else if !quote}
         <p class="mt-3 text-sm text-muted-foreground">{i18n.t('Checking the price…')}</p>
       {:else}
@@ -146,6 +212,7 @@
         <select
           class="mt-1 w-full rounded-md border border-border bg-background px-3 py-2"
           bind:value={account}
+          onchange={() => void refreshQuote()}
         >
           {#each walletState.addresses as address (address)}
             <option value={address}>{address}</option>
@@ -174,7 +241,7 @@
         <button
           class="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-60"
           onclick={confirm}
-          disabled={busy || !quote?.available || !quote?.controller_ok || !account || !password}
+          disabled={busy || !ready || !account || !password}
         >
           {i18n.t('Confirm purchase')}
         </button>

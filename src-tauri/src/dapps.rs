@@ -275,6 +275,14 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Counter for staging directory names; unique within a process run.
+fn next_staging() -> u64 {
+    static COUNTER: OnceLock<Mutex<u64>> = OnceLock::new();
+    let mut counter = COUNTER.get_or_init(|| Mutex::new(0)).lock().unwrap();
+    *counter += 1;
+    *counter
+}
+
 /// Installs a dApp from the address the user typed.
 ///
 /// The address is a manifest URL, a GitHub repository, or its `releases/latest`
@@ -333,12 +341,20 @@ async fn install_manifest(
 
     let root = dapps_root()?;
     let app_root = root.join(&id);
-    let staging = app_root.join(format!(".{version}.staging"));
+    // Explicit: a first install creates it here, and an existing one is left
+    // alone. Without this a missing parent surfaces later as ENOENT from the
+    // rename, which names neither the step nor the path.
+    std::fs::create_dir_all(&app_root)
+        .map_err(|e| AppError::io(format!("{}: {e}", app_root.display())))?;
+    // Unique per attempt. A fixed name means a leftover from a crashed run or a
+    // second attempt for the same version shares one directory — and whichever
+    // renames it first leaves the other with ENOENT.
+    let staging = app_root.join(format!(
+        ".{version}.staging-{}-{}",
+        std::process::id(),
+        next_staging()
+    ));
     let target = app_root.join(&version);
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging)
-            .map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
-    }
     std::fs::create_dir_all(&staging)
         .map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
     std::fs::write(staging.join("module.wasm"), &module)
@@ -363,7 +379,13 @@ async fn install_manifest(
         std::fs::remove_dir_all(&target)
             .map_err(|e| AppError::io(format!("{}: {e}", target.display())))?;
     }
-    std::fs::rename(&staging, &target).map_err(|e| AppError::io(format!("install: {e}")))?;
+    std::fs::rename(&staging, &target).map_err(|e| {
+        AppError::io(format!(
+            "install: rename {} -> {}: {e}",
+            staging.display(),
+            target.display()
+        ))
+    })?;
     std::fs::write(app_root.join("current"), &version)
         .map_err(|e| AppError::io(format!("current: {e}")))?;
     std::fs::write(app_root.join(SOURCE_FILE), source)
@@ -1301,9 +1323,40 @@ host_fn!(ens_quote(user_data: HostState; input: String) -> String {
         .and_then(|v| v.as_str())
         .ok_or_else(|| Error::msg("ens_quote: name is required"))?;
     let years = parsed.get("years").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+    let domain = parsed
+        .get("domain")
+        .and_then(|v| v.as_str())
+        .unwrap_or(crate::ens_queue::DOMAIN_ETH);
+    if domain == crate::ens_queue::DOMAIN_STATEFUS {
+        // The Status registrar's price goes through the wallet Router, which is
+        // asynchronous and needs the paying account; a plugin call cannot wait
+        // for it. What can be answered here is ownership, which is the part the
+        // choice of name depends on. The dialog reads the price itself once the
+        // user picks an account.
+        crate::ens::validate_username(name).map_err(|e| Error::msg(e.message))?;
+        let full = format!("{}.stateofus.eth", name.trim());
+        let owner = crate::ens_eth::owner_of_sync(crate::ens_queue::CHAIN, &full)
+            .map_err(|e| Error::msg(e.message))?;
+        let taken = !owner.is_empty() && !owner.chars().all(|c| c == '0');
+        return Ok(serde_json::json!({
+            "name": full,
+            "domain": crate::ens_queue::DOMAIN_STATEFUS,
+            "available": !taken,
+            "owner": if taken { owner } else { String::new() },
+            "price": Value::Null,
+            "currency": "SNT",
+        })
+        .to_string());
+    }
     let quote = crate::ens_eth::quote_sync(crate::ens_queue::CHAIN, name, years)
         .map_err(|e| Error::msg(e.message))?;
-    serde_json::to_string(&quote).map_err(Error::from)
+    let mut value =
+        serde_json::to_value(&quote).map_err(Error::from)?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("domain".into(), crate::ens_queue::DOMAIN_ETH.into());
+        object.insert("currency".into(), "ETH".into());
+    }
+    Ok(value.to_string())
 });
 
 host_fn!(ens_register_request(user_data: HostState; input: String) -> String {
@@ -1321,7 +1374,11 @@ host_fn!(ens_register_request(user_data: HostState; input: String) -> String {
         .and_then(|v| v.as_str())
         .ok_or_else(|| Error::msg("ens_register_request: name is required"))?;
     let years = parsed.get("years").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
-    let id = crate::ens_queue::create(name, years).map_err(|e| Error::msg(e.message))?;
+    let domain = parsed
+        .get("domain")
+        .and_then(|v| v.as_str())
+        .unwrap_or(crate::ens_queue::DOMAIN_ETH);
+    let id = crate::ens_queue::create(name, years, domain).map_err(|e| Error::msg(e.message))?;
     Ok(serde_json::json!({ "id": id }).to_string())
 });
 

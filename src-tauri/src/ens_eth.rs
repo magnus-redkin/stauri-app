@@ -521,6 +521,20 @@ pub fn quote_sync(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote>
     })
 }
 
+/// Owner of any full ENS name (`name.eth`, `name.stateofus.eth`), or an empty
+/// string when nobody owns it.
+///
+/// Only the registry is read, so this answers for a name under any root without
+/// knowing its registrar — that is what the plugin's availability check needs
+/// for `.stateofus.eth`, whose price comes from a different place.
+///
+/// # Errors
+/// `Network` when the registry cannot be read.
+pub fn owner_of_sync(chain_id: u64, full_name: &str) -> AppResult<String> {
+    let node = crate::ens::namehash(full_name);
+    decode_address(&eth_call_sync(chain_id, REGISTRY, &calldata_owner(&node))?)
+}
+
 /// The async form of [`quote_sync`], for commands.
 ///
 /// # Errors
