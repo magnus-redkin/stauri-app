@@ -23,103 +23,141 @@ html, body {
    ЗНАЧЕНИЯ ПО УМОЛЧАНИЮ (совпадают с maroon)
    ========================================= */
 :root {
-  --background: #fdfbf7;
-  --foreground: #1a1a1a;
+  --background: #fafafa;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #1a1a1a;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #1a1a1a;
-  --primary: #800000;
+  --popover-foreground: #18181b;
+  --primary: #991b1b;
   --primary-foreground: #ffffff;
-  --secondary: #f4efe6;
-  --secondary-foreground: #1a1a1a;
-  --muted: #f4efe6;
-  --muted-foreground: #6b7280;
-  --accent: #f4efe6;
-  --accent-foreground: #800000;
-  --destructive: #ef4444;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #991b1b;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #16a34a;
   --success-foreground: #ffffff;
-  --warning: #ea580c;
+  --warning: #d97706;
   --warning-foreground: #ffffff;
   --info: #2563eb;
   --info-foreground: #ffffff;
-  --surface: #f4efe6;
+  --surface: #f4f4f5;
   --surface-raised: #ffffff;
   --overlay: rgb(0 0 0 / 0.1);
-  --border: #e5e7eb;
-  --input: #e5e7eb;
-  --ring: #800000;
-  --radius: 0.5rem;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #991b1b;
+}
+
+/* Native controls follow the theme: scrollbars, selects, date pickers. */
+:root,
+[data-theme="maroon"],
+[data-theme="light"],
+[data-theme="green"],
+[data-theme="blue"] {
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
+  --primary: #dc2626;
+  --primary-foreground: #ffffff;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #f87171;
+  --destructive: #7f1d1d;
+  --destructive-foreground: #fafafa;
+  --success: #4ade80;
+  --success-foreground: #09090b;
+  --warning: #fbbf24;
+  --warning-foreground: #09090b;
+  --info: #60a5fa;
+  --info-foreground: #09090b;
+  --surface: #18181b;
+  --surface-raised: #27272a;
+  --overlay: rgb(0 0 0 / 0.6);
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #dc2626;
 }
 
 /* =========================================
    MAROON — основная тема Stauri
    ========================================= */
 [data-theme="maroon"] {
-  --background: #fdfbf7;
-  --foreground: #1a1a1a;
+  --background: #fafafa;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #1a1a1a;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #1a1a1a;
-  --primary: #800000;
+  --popover-foreground: #18181b;
+  --primary: #991b1b;
   --primary-foreground: #ffffff;
-  --secondary: #f4efe6;
-  --secondary-foreground: #1a1a1a;
-  --muted: #f4efe6;
-  --muted-foreground: #6b7280;
-  --accent: #f4efe6;
-  --accent-foreground: #800000;
-  --destructive: #ef4444;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #991b1b;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #16a34a;
   --success-foreground: #ffffff;
-  --warning: #ea580c;
+  --warning: #d97706;
   --warning-foreground: #ffffff;
   --info: #2563eb;
   --info-foreground: #ffffff;
-  --surface: #f4efe6;
+  --surface: #f4f4f5;
   --surface-raised: #ffffff;
   --overlay: rgb(0 0 0 / 0.1);
-  --border: #e5e7eb;
-  --input: #e5e7eb;
-  --ring: #800000;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #991b1b;
 }
 
 /* =========================================
    LIGHT — нейтральная светлая
    ========================================= */
 [data-theme="light"] {
-  --background: #ffffff;
-  --foreground: #0a0a0a;
+  --background: #fafafa;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #0a0a0a;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #0a0a0a;
-  --primary: #171717;
+  --popover-foreground: #18181b;
+  --primary: #18181b;
   --primary-foreground: #ffffff;
-  --secondary: #f5f5f5;
-  --secondary-foreground: #171717;
-  --muted: #f5f5f5;
-  --muted-foreground: #6b7280;
-  --accent: #f5f5f5;
-  --accent-foreground: #171717;
-  --destructive: #ef4444;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #16a34a;
   --success-foreground: #ffffff;
-  --warning: #ea580c;
+  --warning: #d97706;
   --warning-foreground: #ffffff;
   --info: #2563eb;
   --info-foreground: #ffffff;
-  --surface: #f5f5f5;
+  --surface: #f4f4f5;
   --surface-raised: #ffffff;
   --overlay: rgb(0 0 0 / 0.1);
-  --border: #e5e5e5;
-  --input: #e5e5e5;
-  --ring: #171717;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #18181b;
 }
 
 /* =========================================
@@ -160,34 +198,68 @@ html, body {
    GREEN — лесная зелёная
    ========================================= */
 [data-theme="green"] {
-  --background: #f7faf7;
-  --foreground: #14201a;
+  --background: #fafafa;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #14201a;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #14201a;
-  --primary: #166534;
+  --popover-foreground: #18181b;
+  --primary: #15803d;
   --primary-foreground: #ffffff;
-  --secondary: #e8f0e8;
-  --secondary-foreground: #14201a;
-  --muted: #e8f0e8;
-  --muted-foreground: #4b5f52;
-  --accent: #e8f0e8;
-  --accent-foreground: #166534;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #15803d;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #16a34a;
   --success-foreground: #ffffff;
-  --warning: #ea580c;
+  --warning: #d97706;
   --warning-foreground: #ffffff;
   --info: #2563eb;
   --info-foreground: #ffffff;
-  --surface: #eef4ee;
+  --surface: #f4f4f5;
   --surface-raised: #ffffff;
   --overlay: rgb(0 0 0 / 0.1);
-  --border: #d4e0d4;
-  --input: #d4e0d4;
-  --ring: #166534;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #15803d;
+}
+
+/* =========================================
+   BLUE — классическая теме IDE (Remix, VS Code)
+   ========================================= */
+[data-theme="blue"] {
+  --background: #fafafa;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #2563eb;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --success: #16a34a;
+  --success-foreground: #ffffff;
+  --warning: #d97706;
+  --warning-foreground: #ffffff;
+  --info: #2563eb;
+  --info-foreground: #ffffff;
+  --surface: #f4f4f5;
+  --surface-raised: #ffffff;
+  --overlay: rgb(0 0 0 / 0.1);
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #2563eb;
 }
 
 @theme inline {
@@ -230,6 +302,33 @@ html, body {
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+  }
+
+  /* Thin, unobtrusive scrollbars — the IDE habit: they take space on narrow
+     panels, and a fat bar there steals a text column. The thumb follows the
+     theme through the token, so a dark theme gets a dark one. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--muted-foreground);
+    background-clip: content-box;
+  }
+
+  /* Links read as actions, not as prose: the info token is the accent every
+     block explorer uses for one. */
+  a {
+    color: var(--info);
   }
 }

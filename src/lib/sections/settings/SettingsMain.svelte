@@ -140,6 +140,12 @@
         >
           {i18n.t('Green')}
         </button>
+        <button
+          class="px-4 py-2 rounded-md border border-border {theme === 'blue' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
+          onclick={() => setTheme('blue')}
+        >
+          {i18n.t('Blue')}
+        </button>
       </div>
     </div>
 

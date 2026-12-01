@@ -27,8 +27,8 @@ export const FONT_MAX = 24;
 /** Default font size, in pixels. */
 export const FONT_DEFAULT = 17;
 
-export type ThemeName = 'maroon' | 'light' | 'dark' | 'green';
-const THEMES: ThemeName[] = ['maroon', 'light', 'dark', 'green'];
+export type ThemeName = 'maroon' | 'light' | 'dark' | 'green' | 'blue';
+const THEMES: ThemeName[] = ['maroon', 'light', 'dark', 'green', 'blue'];
 
 export const uiState = $state({
   fontSize: FONT_DEFAULT,
@@ -48,7 +48,7 @@ function applyFontSize(px: number): void {
 
 function applyTheme(theme: ThemeName): void {
   if (typeof document === 'undefined') return;
-  // Themes are driven by the attribute alone: all three are `[data-theme="…"]`,
+  // Themes are driven by the attribute alone: all of them are `[data-theme="…"]`,
   // and Tailwind's `dark:` utilities are wired to it through `@custom-variant`
   // in app.css.
   document.documentElement.setAttribute('data-theme', theme);
