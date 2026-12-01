@@ -117,6 +117,12 @@
       <label class="font-medium text-foreground">{i18n.t('Theme')}</label>
       <div class="flex gap-2">
         <button
+          class="px-4 py-2 rounded-md border border-border {theme === 'dark' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
+          onclick={() => setTheme('dark')}
+        >
+          {i18n.t('Dark')}
+        </button>
+        <button
           class="px-4 py-2 rounded-md border border-border {theme === 'maroon' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
           onclick={() => setTheme('maroon')}
         >
@@ -127,12 +133,6 @@
           onclick={() => setTheme('light')}
         >
           {i18n.t('Light')}
-        </button>
-        <button
-          class="px-4 py-2 rounded-md border border-border {theme === 'dark' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
-          onclick={() => setTheme('dark')}
-        >
-          {i18n.t('Dark')}
         </button>
         <button
           class="px-4 py-2 rounded-md border border-border {theme === 'green' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"

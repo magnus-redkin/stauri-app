@@ -32,7 +32,7 @@ const THEMES: ThemeName[] = ['maroon', 'light', 'dark', 'green', 'blue'];
 
 export const uiState = $state({
   fontSize: FONT_DEFAULT,
-  theme: 'maroon' as ThemeName,
+  theme: 'dark' as ThemeName,
 });
 
 /** Rounds the value to a whole pixel within the allowed range. */
@@ -64,7 +64,7 @@ function applyTheme(theme: ThemeName): void {
  */
 export function loadUiPreferences(): void {
   let size = FONT_DEFAULT;
-  let theme: ThemeName = 'maroon';
+  let theme: ThemeName = 'dark';
 
   if (typeof localStorage !== 'undefined') {
     try {
