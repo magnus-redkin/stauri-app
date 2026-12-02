@@ -31,7 +31,6 @@
   import { User } from 'lucide-svelte';
   import CreateSeed from './CreateSeed.svelte';
   import ChangePassword from './ChangePassword.svelte';
-  import EnsNameBlock from './EnsNameBlock.svelte';
 
   let {
     onNavigate,
@@ -290,8 +289,6 @@
           <p class="mt-1 text-xs text-destructive" aria-live="polite">{i18n.t(nameProblem)}</p>
         {/if}
       </div>
-
-      <EnsNameBlock />
 
       <!--
         The ENS name as a caption under the display name. It appears only once the profile
