@@ -54,4 +54,12 @@ for (const file of FILES) {
   console.log(`  ${file.replace(/\.md$/, '.html')}`);
 }
 
+// Images the documents reference by a `/docs/…` path. They live next to the
+// sources in `docs/` and are copied wholesale: a document that names a missing
+// file then shows its alt text, and this loop stays one line long.
+for (const image of ['stauri_qr.png']) {
+  cpSync(join(ROOT, 'docs', image), join(ROOT, 'static', 'docs', image));
+  console.log(`  ${image}`);
+}
+
 console.log(`synced ${FILES.length} documents into static/docs/`);
