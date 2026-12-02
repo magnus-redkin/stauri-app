@@ -10,19 +10,12 @@ Stauri — альтернативный неофициальный клиент 
 
 ## Две вещи, которые стоит знать до того, как доверять бинарнику
 
-**1. `status-go` — это upstream плюс один маленький патч.** Сборка берёт
-закреплённый коммит `766535cf3` и
-[`src-tauri/status-go/stauri-close-accounts.patch`](src-tauri/status-go/stauri-close-accounts.patch)
-(2 файла, 39 добавленных строк) — больше ничего. Патч добавляет один экспорт,
-`CloseAccounts`: он позволяет приложению заново открыть базу аккаунтов при смене
-каталога данных, и именно поэтому сеть переключается мгновенно, а не через
-перезапуск. Весь дифф целиком — в форке:
-[`magnus-redkin/status-go:stauri/close-accounts`](https://github.com/status-im/status-go/compare/766535cf336416a11a92f46faf4df5ac6af4a0b8...magnus-redkin:status-go:stauri/close-accounts).
-Он не трогает криптографию, транспорт и формат хранения; закрывается
-**незашифрованная** `accounts.sql` с метаданными профилей. Непропатченная
-библиотека тоже работает — только смена сети тогда честно сообщает, что нужна
-пересборка. Зачем, как проверить и что с upstream — в
-[`src-tauri/status-go/README.md`](src-tauri/status-go/README.md).
+**1. `status-go` — ванильный upstream.** Сборка берёт закреплённый коммит `dc85256`
+(`develop`) без наших патчей. Единственное изменение, которое Stauri нёс с собой —
+`CloseAccounts`, позволяющий приложению заново открыть базу аккаунтов при смене сети —
+принято в upstream:
+[status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106). Форк и
+локальный патч удалены; ничего специфичного для Stauri в библиотеке больше нет.
 
 **2. Ключевой материал лежит в отдельной папке.** [`src-tauri/src/core/`](src-tauri/src/core/)
 — конверт PIN (Argon2id + AES-GCM), seed-фраза, пейринг, RPC-форвардер и все
@@ -116,14 +109,13 @@ Stauri — альтернативный неофициальный клиент 
 
 Stauri требует заранее собранных `libstatus.so` и `libsds.so` — **из одного
 Nix-окружения** (иначе приложение падает с `SIGSEGV` при загрузке `libsds.so`)
-и **из upstream плюс патч Stauri**.
+и **из ванильного upstream**.
 
 ```bash
-# 1. Собрать библиотеку в Nix: закреплённый upstream + один патч
+# 1. Собрать библиотеку в Nix: закреплённый upstream
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout 766535cf3
-git apply ~/ETH/stauri/stauri-app/src-tauri/status-go/stauri-close-accounts.patch
+git checkout dc85256
 
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' \

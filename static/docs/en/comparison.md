@@ -40,8 +40,9 @@ What differs is everything around the core:
   `src-tauri/src/core/`, and a change there requires review (`.github/CODEOWNERS`) and
   passes a contract test (`core/surface.rs`). Business logic sits outside and could one day
   be written in another language.
-- **The engine**: upstream `status-go` plus one small documented patch
-  (`src-tauri/status-go/`), described in §2.7.
+- **The engine**: vanilla upstream `status-go`; the one change it needed
+  (`CloseAccounts`) was merged upstream
+  ([status-go#8106](https://github.com/status-im/status-go/pull/8106)), described in §2.7.
 
 ### 2.2. The boundary is explicit, not a convention
 

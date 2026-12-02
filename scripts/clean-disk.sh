@@ -12,7 +12,7 @@
 #
 # Никогда не удаляется: src-tauri/binaries/ (libstatus.so, libsds.so,
 # status-backend), src-tauri/android/ (Kotlin-исходники), src-tauri/src/core/,
-# src-tauri/status-go/, src-tauri/icons/, любой путь вне репозитория.
+# src-tauri/icons/, любой путь вне репозитория.
 #
 # После удаления gen/android перед сборкой APK:
 #   npx tauri android init && ./scripts/sync-android-native.sh
@@ -38,7 +38,6 @@ PROTECTED=(
   "$ROOT/src-tauri/binaries"
   "$ROOT/src-tauri/android"
   "$ROOT/src-tauri/src/core"
-  "$ROOT/src-tauri/status-go"
   "$ROOT/src-tauri/icons"
 )
 

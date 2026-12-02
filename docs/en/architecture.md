@@ -10,9 +10,10 @@ it is), `providers_and_dapps.md` (external sources and dApps), `akk_scheme.md`
 (the Author → Channel → Comments scheme), `auth_and_sync.md` (login, PIN,
 profile creation and device transfer), `tests.md` (test levels).
 
-Updated 2026-11-22: network switching is done in-process (§4.4); for that
-reason `status-go` is built from upstream plus one patch
-(`src-tauri/status-go/`). Earlier: the move from a sidecar to a library; the
+Updated 2026-12-02: network switching is done in-process (§4.4); the
+`CloseAccounts` export it needs was accepted upstream
+([status-go#8106](https://github.com/status-im/status-go/pull/8106)), so the
+library is built from vanilla upstream. Earlier: the move from a sidecar to a library; the
 safety core moved to `src-tauri/src/core/` (§2.1), the contract pinned by the
 `core/surface.rs` test and `.github/CODEOWNERS`.
 
@@ -53,7 +54,7 @@ The price, accepted deliberately:
    `libsds.so`.
 
 **The backend version.** The library is built from `~/ETH/github.status-go`
-(the tested commit `766535cf3`, see `docs/BUILDING.md`). The set of RPC
+(the tested commit `dc85256`, see `docs/BUILDING.md`). The set of RPC
 methods depends on the version, so signatures should be checked against the
 sources of that build, or better — with a request to the running app.
 
@@ -364,11 +365,11 @@ root (`UpdateRootDataDir`) has moved — the keystore is looked up in the new
 directory, which does not exist, so a profile shows up but cannot be
 opened.
 
-`CloseAccounts` is a **patch to `status-go`** without which this API does not
-exist (`src-tauri/status-go/`). In the fork it is a single commit; in the
-app the library's symbol is optional: a vanilla `libstatus` loads and runs,
-and a network switch returns the clear "rebuild it from
-src-tauri/status-go" error. Why a patch instead of a process restart: on
+`CloseAccounts` is an export of `status-go`, added upstream in
+[status-go#8106](https://github.com/status-im/status-go/pull/8106). In the app
+the symbol is optional: a `libstatus` without it loads and runs, and a network
+switch returns a clear "rebuild it with CloseAccounts" error. Why not a
+process restart: on
 Android a restart means killing the process, and the OS will not bring the
 app back from the background (`BAL_BLOCK`), so the next start would have to
 be done by hand.

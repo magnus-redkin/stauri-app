@@ -8,17 +8,12 @@ Built on **Tauri (Rust)** and **Svelte 5**, Stauri runs `status-go` as a **libra
 
 ## 🔧 Two things worth knowing before you trust the binary
 
-**1. `status-go` is upstream + one small patch.** The build uses the pinned commit
-`766535cf3` plus [`src-tauri/status-go/stauri-close-accounts.patch`](src-tauri/status-go/stauri-close-accounts.patch)
-(2 files, 39 added lines) and nothing else. The patch adds one export,
-`CloseAccounts`, which lets the app reopen the account database when it changes its
-data directory — that is what makes switching networks instant instead of a restart.
-Read the whole diff in the fork:
-[`magnus-redkin/status-go:stauri/close-accounts`](https://github.com/status-im/status-go/compare/766535cf336416a11a92f46faf4df5ac6af4a0b8...magnus-redkin:status-go:stauri/close-accounts).
-It touches no crypto, no transport, no storage format; it closes the **unencrypted**
-`accounts.sql` that holds profile metadata. An unpatched library still runs — only the
-network switch then reports that it needs a rebuild. Rationale, verification steps and
-the upstream plan: [`src-tauri/status-go/README.md`](src-tauri/status-go/README.md).
+**1. `status-go` is vanilla upstream.** The build uses the pinned commit `dc85256`
+(`develop`), with no patches of ours. The one change Stauri used to carry —
+`CloseAccounts`, which lets the app reopen the account database when it switches
+networks — was accepted upstream in
+[status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106), so the
+fork and the local patch are gone. Nothing in the library is Stauri-specific any more.
 
 **2. The key material lives in its own folder.** [`src-tauri/src/core/`](src-tauri/src/core/)
 holds the PIN envelope (Argon2id + AES-GCM), the seed phrase, pairing, the RPC forwarder
@@ -65,7 +60,7 @@ All documents live in [`docs/en/`](docs/en/).
 - [`docs/en/status_outdated_architecture.md`](docs/en/status_outdated_architecture.md) — why `status-go` is built the way it is (reference).
 - [`docs/en/nix-qml_vs_tauri-svelte.md`](docs/en/nix-qml_vs_tauri-svelte.md) — the two toolchains compared.
 - [`docs/en/tests.md`](docs/en/tests.md) — test levels, what is covered, what is checked by hand.
-- [`docs/BUILDING.md`](docs/BUILDING.md) — building `libstatus.so` and `libsds.so` in Nix, the patch, and how the app loads them.
+- [`docs/BUILDING.md`](docs/BUILDING.md) — building `libstatus.so` and `libsds.so` in Nix and how the app loads them.
 
 ## 🧩 What is already implemented
 
@@ -139,7 +134,7 @@ Stauri is in an active prototyping phase. The following key features already wor
 - `status-go` loaded in-process from `libstatus.so`; per-network `dataDir` isolation stays.
 - Signals from status-go through a C callback, forwarded to the webview as a Tauri event (`node.login`, `node.stopped`, `messages.new`).
 - Account creation and login, PIN per profile, profile picker, LAN pairing.
-- Switching networks in place, without restarting the app (with the patched library).
+- Switching networks in place, without restarting the app (with the current library).
 - Messenger and wallet service initialization.
 - Wallet address retrieval (`accounts_getAccounts`, filter `chat = false`).
 - Balance loading with token metadata (`wallet_getTokensForActiveNetworksMode`) and grouping by network.
@@ -157,16 +152,15 @@ Stauri is in an active prototyping phase. The following key features already wor
 
 ## 🛠 Building from source
 
-Stauri requires a prebuilt `libstatus.so` and `libsds.so` from the Status Go repository, built **from upstream plus the Stauri patch**, in the **same Nix environment**.
+Stauri requires a prebuilt `libstatus.so` and `libsds.so` from the Status Go repository, built **from vanilla upstream**, in the **same Nix environment**.
 
 Detailed instructions are in [docs/BUILDING.md](docs/BUILDING.md). Briefly:
 
 ```bash
-# 1. Build the library in Nix: pinned upstream + one patch
+# 1. Build the library in Nix: pinned upstream
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout 766535cf3
-git apply ~/ETH/stauri/stauri-app/src-tauri/status-go/stauri-close-accounts.patch
+git checkout dc85256   # includes #8106 (CloseAccounts)
 
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' \

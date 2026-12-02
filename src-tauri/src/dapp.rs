@@ -24,9 +24,9 @@
 //! inside a foreign frame.
 
 #[cfg(desktop)]
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-#[cfg(desktop)]
 use tauri::ipc::CapabilityBuilder;
+#[cfg(desktop)]
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 #[cfg(desktop)]
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -432,5 +432,4 @@ mod tests {
             window_label("https://etherscan.io")
         );
     }
-
 }

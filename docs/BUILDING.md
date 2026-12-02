@@ -32,38 +32,30 @@ unset CGO_LDFLAGS CGO_CFLAGS LD_LIBRARY_PATH LIBRARY_PATH
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH <command>
 ```
 
-## Stauri's patch to `status-go`
+## `status-go` is vanilla upstream
 
-A strict Stauri build is **upstream + one commit**, not plain upstream.
+A strict Stauri build is **plain upstream**: no patches of ours.
 
-- Pinned commit: `766535cf3` (tested, `develop`).
-- Patch: `src-tauri/status-go/stauri-close-accounts.patch` (a `git format-patch`
-  file, 2 files: `pkg/backend/geth_backend.go` and `mobile/status.go`).
-- Fork with the `stauri/close-accounts` branch: `magnus-redkin/status-go`.
+- Pinned commit: `dc85256` (`develop`, tested) — it contains the merged
+  [status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106),
+  which added `CloseAccounts`.
 
-Why: `status-go` opens `accounts.sql` once per process (`OpenAccounts` returns
-immediately after the first open), so switching networks inside the process
-returns another profile list. The patch adds `CloseAccounts` — a method that
-closes this database so the next `InitializeApplication` opens the right
-directory. Without the patch, network switching degrades to "restart the
-application" and the `switch_network` command answers with an error; the rest of
-the scenarios work.
+Why that export matters: `status-go` opens `accounts.sql` once per process
+(`OpenAccounts` returns immediately after the first open), so switching networks
+inside the process would return another profile list. `CloseAccounts` closes this
+database so the next `InitializeApplication` opens the right directory. Before the
+PR was accepted, Stauri carried the change as a local patch; now it is upstream,
+the patch file and the fork are deleted, and nothing in the library is
+Stauri-specific.
 
-The patch **adds** one export, `CloseAccounts`; it changes and removes nothing.
-A vanilla `libstatus.so` loads and works in Stauri as is.
-
-`build/bin/statusgo-lib/main.go`, which is compiled into `libstatus`, is produced
-by the generator `tools/generate-cbindings` from `mobile/status.go`, so there is
-no third file in the patch — the export appears by itself.
+`nm -D build/bin/libstatus.so | grep -w CloseAccounts` confirms the export.
 
 ## 1. Building `libstatus.so` in Nix (desktop)
 
 ```bash
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout 766535cf3   # tested commit
-# Stauri patch (one commit):
-git apply ~/ETH/stauri/stauri-app/src-tauri/status-go/stauri-close-accounts.patch
+git checkout dc85256   # tested commit; includes #8106 (CloseAccounts)
 
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' --command make statusgo-shared-library
@@ -207,9 +199,8 @@ ARCH=arm64 make -o build-libsds-android statusgo-android-library
 `-o build-libsds-android` skips rebuilding `libsds` inside `make` (otherwise it
 calls `nim-sds` through the NDK). Result: `build/bin/libstatus.so` (AArch64,
 exports `CallRPC`, `InitializeApplication`, `CloseAccounts`, `LoginAccount`,
-`CreateAccountAndLogin`, `Logout`, `SetSignalEventCallback`). The patch from §1
-is applied the same way: a `github.status-go` repo with the branch, or
-`git apply` before this command.
+`CreateAccountAndLogin`, `Logout`, `SetSignalEventCallback`). The same pinned
+commit from §1 is used: no patch to apply.
 
 `$P` is **only** the result of the previous step (arm64, bionic). The desktop
 `libsds` from the Nix store (`gczmis…/lib`) will not do here: the linker fails

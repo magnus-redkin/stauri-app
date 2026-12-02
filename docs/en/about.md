@@ -11,45 +11,11 @@ The wallet lives in the same app, because the identity behind the messages is th
 
 Status is a set of open programs — the Status app, the `status-go` engine and the Waku transport — that together form one network. Nodes find each other through a boot list and exchange sealed messages; the messenger and the wallet travel over the same network.
 
-Stauri connects to the same network as Status Desktop. That is why Stauri users and Status users can write to each other: it is one network, not a bridge between two.
+Stauri builds the same engine as Status — the official `status-go` — unmodified. The engine reads the list of profiles once at start and keeps it in memory; Stauri needed to read another network's list without restarting the application, so it added one function that closes that list.
 
-[Architecture](architecture.md)
-[Waku](https://waku.org)
+That change was contributed upstream and accepted in [status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106): two files, about forty lines, no cryptography and no keys — the list it closes holds profile names and settings, not secrets. The fork and the local patch are gone; Stauri builds vanilla `status-go`.
 
-## Password and seed phrase
-
-These are two different secrets, and mixing them up is the most common way to lose access.
-
-The **password** encrypts the profile on this device. It never leaves the phone or the computer, and nobody at Status or Stauri can read it.
-
-The **seed phrase** — twelve words — is the master key for both the profile and the money. It restores everything on any device. Losing the password can often be survived: a short PIN unlocks it, and the seed phrase restores the profile. Losing the seed phrase cannot: no support service, no reset, no exception.
-
-[Auth and sync](auth_and_sync.md)
-
-## Stauri vs Status
-
-Stauri uses the same engine and the same network as Status. The differences are two: the stack, and the vocabulary — plus one small patch to the engine, described below.
-
-**The stack.** Tauri + Svelte + Tailwind instead of Nix + Nim/QML. Status modules are monoliths built through Nix. Stauri has a short edit cycle and one Rust code base on desktop and Android. Rust is required only for the core modules that talk to Tauri and for cryptography; the rest can be written in Go, Nim, Python or anything else.
-
-**The vocabulary.** There is no "Community" in Stauri's interface: channels are ACC — Author, Channel, Comment. A Status community becomes a technical container with one channel; Stauri hides the container and shows the channels directly, as the thing a person recognises.
-
-Two more differences: the dApps section can carry not only Status channels but also RSS feeds from other sources, for example Telegram; and a smaller binary means less battery.
-
-[Comparison](comparison.md)
-[Status](https://status.im)
-[Logos](https://logos.co)
-
-## The status-go patch
-
-Stauri builds the same engine as Status — the official `status-go` — with one small addition. The engine reads the list of profiles once at start and keeps it in memory; we needed it to be able to read another network's list without restarting the app. The patch adds one function that closes that list, so it can be opened again for the chosen network.
-
-It is two files and about forty lines. It touches no cryptography and no keys: the list it closes holds profile names and settings, not secrets. The patch and the whole diff are published — anyone can read them, and the reason is written next to them.
-
-Without the patch Stauri still works; only switching networks asks to restart the app.
-
-[The patch, explained](https://github.com/magnus-redkin/stauri-app/blob/main/src-tauri/status-go/README.md)
-[The whole diff](https://github.com/status-im/status-go/compare/766535cf336416a11a92f46faf4df5ac6af4a0b8...magnus-redkin:status-go:stauri/close-accounts)
+Without it, switching networks would ask to restart the application.
 
 ## How do I get an ENS name?
 
