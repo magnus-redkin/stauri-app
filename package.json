@@ -1,6 +1,6 @@
 {
   "name": "stauri",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Stauri - lightweight Status client",
   "type": "module",
   "scripts": {
