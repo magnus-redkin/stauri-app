@@ -49,6 +49,7 @@
   import JoinCommunity from './JoinCommunity.svelte';
   import { pluginsState, addDapp, closeDapp, removeDapp, PLUGIN_EXAMPLES } from '$lib/stores/pluginsStore.svelte';
   import { sendTheme } from '$lib/utils/pluginTheme';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { uiState } from '$lib/stores/uiStore.svelte';
 
   /**
@@ -66,6 +67,28 @@
     void uiState.theme;
     void pluginsState.frameUrl;
     if (frameEl) sendTheme(frameEl);
+  });
+
+  /**
+   * Shortcuts the plugin page cannot handle itself.
+   *
+   * A cross-origin frame gets the keyboard first: Ctrl+Q pressed over the
+   * plugin is seen there and never reaches this window, so the plugin forwards
+   * the keystroke over the same bridge the theme uses. Only the frame that is
+   * open may ask, and only for the shortcut below — the message is a name, not
+   * code.
+   */
+  $effect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!frameEl || event.source !== frameEl.contentWindow) return;
+      const message = event.data;
+      if (!message || message.protocol !== 2 || message.type !== 'shortcut') return;
+      if (message.name === 'close') {
+        void getCurrentWindow().close();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   });
 
   const entries = $derived(filteredEntries());

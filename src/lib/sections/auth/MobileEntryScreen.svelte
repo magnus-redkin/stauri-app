@@ -170,7 +170,7 @@
 {:else}
   <div class="flex flex-col items-center justify-center min-h-screen gap-6 p-4 bg-background">
     {#if phase.kind === 'login'}
-      <h1 class="text-3xl font-bold text-foreground">Stauri</h1>
+      <h1 class="text-3xl font-bold text-foreground">Stauri Web3</h1>
 
       <NetworkPicker bind:selectedNetwork={pickerNetwork} onSelect={handleNetwork} />
 

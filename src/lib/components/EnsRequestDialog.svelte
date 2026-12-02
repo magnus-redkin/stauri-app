@@ -106,6 +106,10 @@
     if (!request) return;
     // Nothing to quote yet: the first quote arrives once an account is chosen.
     if (request.domain === 'stateofus' && !account) return;
+    // The previous answer belongs to the previous account: until the new one
+    // arrives, the confirmation button must not look ready.
+    quote = null;
+    statusQuote = null;
     quoteError = '';
     try {
       if (request.domain === 'stateofus') {
