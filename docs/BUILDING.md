@@ -85,14 +85,14 @@ env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' --command bash -c 'echo $LIBSDS'
 ```
 
-Verified path: `/nix/store/gczmis7bgww5azpihnzlsyfz3yjgsbjc-nim-sds-d317821f/lib/libsds.so`.
+Verified path: `/nix/store/fyizdzfq61rqlqi498rz5699z3b4fb47-nim-sds-0.4.0-8f7fee08/lib/libsds.so`.
 
 ## 3. Copy the artifacts into Stauri
 
 ```bash
 cp ~/ETH/github.status-go/build/bin/libstatus.so.0 \
    ~/ETH/stauri/stauri-app/src-tauri/binaries/libstatus.so
-cp /nix/store/gczmis7bgww5azpihnzlsyfz3yjgsbjc-nim-sds-d317821f/lib/libsds.so \
+cp /nix/store/fyizdzfq61rqlqi498rz5699z3b4fb47-nim-sds-0.4.0-8f7fee08/lib/libsds.so \
    ~/ETH/stauri/stauri-app/src-tauri/binaries/libsds.so
 ```
 
