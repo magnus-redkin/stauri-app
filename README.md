@@ -114,8 +114,8 @@ All documents live in [`docs/en/`](docs/en/) (mirrors in `ru/`, `zh/`, `es/`).
   in the same list.
 - Wallet: assets with grouping and icons, send, receive with QR, swap through the router;
   buy and history are still missing.
-- ENS: `.stateofus.eth` from the profile, and `.eth` / `.stateofus.eth` from the ENS
-  plugin.
+- ENS: `.eth` and `.stateofus.eth` — the ENS plugin, which checks the name's
+  availability and the price before anything is signed.
 - dApp windows with the wallet: `window.ethereum`, consent per origin, message and typed
   data signing, transactions.
 - Plugins: install from a repository or a manifest URL, isolated UI, theme and shortcuts

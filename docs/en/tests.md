@@ -3,7 +3,7 @@
 This document describes what is tested and how, why these particular tools
 were chosen, and where the boundaries between test levels lie.
 
-Current numbers as of 2026-11-22: **160 Rust tests**, **402 frontend tests in
+Current numbers as of 2026-12-02: **242 Rust tests**, **437 frontend tests in
 39 files**, 1 E2E scenario.
 
 ## 1. Levels

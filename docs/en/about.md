@@ -17,6 +17,8 @@ That change was contributed upstream and accepted in [status-im/status-go#8106](
 
 Without it, switching networks would ask to restart the application.
 
+[Architecture](architecture.md)
+
 ## How do I get an ENS name?
 
 ENS is a human-readable name for an address: instead of a long string of characters, people see `yourname.eth` and can send to it.
@@ -31,9 +33,24 @@ A name is not a username: it does not help anyone find you in the messenger, it 
 
 Syncing moves a profile — with its keys and history — from one device to another. Both devices must be on the same local network, for example the same Wi-Fi.
 
-On the device that already has the profile, open Profile and take the **Code for sync**. On the empty device choose "Restore or sync", enter that code, and the profile arrives. The code lives for a few minutes and cannot be reused.
+1. On the device that already has the profile, open **Profile** and press **"Code for sync"**. Stauri shows a short numeric code and waits — leave that window open.
+2. On the second device, on the entry screen choose **"Restore or sync"**, then **"Sync from another device"**.
+3. Type the code from the first device.
+4. Wait for the confirmation: the profile appears in the profile list, and you sign in with the same PIN or password as on the old device.
+
+The code is one-time and lives for a few minutes: if it expires, press "Code for sync" again. If the devices do not see each other, check that they are in the same subnet and that the first device is not on a Wi-Fi guest network.
 
 [Auth and sync](auth_and_sync.md)
+
+## Download
+
+The latest version is on the releases page. It carries the AppImage for Linux, the APK for Android and the installer for Windows.
+
+![QR code](/docs/stauri_qr.png)
+
+Point a phone camera at the code and the same page opens.
+
+[Download the latest version](https://github.com/magnus-redkin/stauri-app/releases/latest)
 
 ## TODO / DONE
 
@@ -44,17 +61,18 @@ What works today, and what is next. The list is short on purpose: only what shap
 - Profile: create, PIN, log in, seed phrase, display name.
 - Chats, channels, contacts, comments.
 - Wallet: assets, send, receive, swap; ENS name.
-- Market as a plugin, external feeds, dApps in separate windows.
-- Four themes, four languages.
-- Android build; network switching without restart.
+- Market, Notes and ENS as plugins; external feeds; dApps in separate windows with
+  `window.ethereum`, signing and transactions.
+- Five themes, four languages.
+- Android and Windows builds; network switching without restart.
 
 **TODO**
 
-- Windows build.
-- `.eth` names in Stauri: register, renew and set records without a dApp
-  browser. Plan and stages: [`.eth` names](ens_eth.md).
+- iOS and macOS builds.
+- Renewing names and setting records from the ENS plugin.
 - Buying crypto for fiat (a placeholder now).
-- `window.ethereum` inside dApp windows.
+- Plugin access to sending messages, and an EIP-1193 provider inside plugin UIs.
+- Transaction history, NFTs, bridge.
 - Transaction history, NFTs, bridge.
 - Keycard, push notifications.
 

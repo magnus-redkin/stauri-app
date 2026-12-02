@@ -37,6 +37,20 @@ export function isSafeHref(href: string): boolean {
   return false;
 }
 
+/**
+ * Whether an image target may become an `<img>`.
+ *
+ * Only a file of ours: a relative name or a `/docs/…` path with an image
+ * extension. A remote address is refused — the page's CSP forbids it anyway,
+ * and a bundled document must not be able to phone out.
+ *
+ * @param src - Target as written in the document.
+ * @returns `true` for a local image path without `..`.
+ */
+export function isSafeImageSrc(src: string): boolean {
+  return /^\/?[\w./-]+\.(png|jpe?g|svg|webp)$/i.test(src) && !src.includes('..');
+}
+
 /** Inline formatting on text that is already escaped. */
 function inline(escaped: string): string {
   // Code spans first, so their content is not formatted again.
@@ -44,6 +58,12 @@ function inline(escaped: string): string {
   let out = escaped.replace(/`([^`]+)`/g, (_, code) => {
     codes.push(`<code class="px-1 rounded bg-secondary font-mono text-[0.9em]">${code}</code>`);
     return `\u0000${codes.length - 1}\u0000`;
+  });
+  // Images first: `![alt](src)` contains a link shape inside it.
+  out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, src) => {
+    const raw = src.replace(/&amp;/g, '&');
+    if (!isSafeImageSrc(raw)) return alt;
+    return `<img src="${raw}" alt="${alt}" class="my-3 max-w-[200px] rounded-md border border-border" />`;
   });
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, href) => {
     // `href` is escaped text; un-escape `&amp;` only for the safety check.

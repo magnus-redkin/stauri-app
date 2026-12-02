@@ -17,6 +17,8 @@ Ese cambio se envió upstream y fue aceptado en [status-im/status-go#8106](https
 
 Sin ello, cambiar de red pediría reiniciar la aplicación.
 
+[Arquitectura](en/architecture.md)
+
 ## ¿Cómo obtengo un nombre ENS?
 
 ENS es un nombre legible para una dirección: en lugar de una larga cadena de caracteres, la gente ve `yourname.eth` y puede pagarle.
@@ -31,9 +33,24 @@ Un nombre no es un nombre de usuario: no ayuda a que nadie le encuentre en el me
 
 Sincronizar mueve un perfil — con sus claves e historial — de un dispositivo a otro. Ambos deben estar en la misma red local, por ejemplo el mismo Wi-Fi.
 
-En el dispositivo que ya tiene el perfil, abra Perfil y tome el **Código de sincronización**. En el dispositivo vacío, elija «Restaurar o sincronizar» y escriba el código: el perfil llega. El código dura unos minutos y no puede reutilizarse.
+1. En el dispositivo que ya tiene el perfil, abra **Perfil** y pulse **«Código de sincronización»**. Stauri muestra un código numérico corto y espera: no cierre esa ventana.
+2. En el segundo dispositivo, en la pantalla de entrada elija **«Restaurar o sincronizar»** y luego **«Sincronizar desde otro dispositivo»**.
+3. Escriba el código del primer dispositivo.
+4. Espere la confirmación: el perfil aparece en la lista y se entra con el mismo PIN o contraseña que en el dispositivo antiguo.
+
+El código es de un solo uso y dura unos minutos: si caduca, pulse «Código de sincronización» otra vez. Si los dispositivos no se ven, compruebe que están en la misma subred y que el primero no está en una red Wi-Fi de invitados.
 
 [Autenticación y sincronización](en/auth_and_sync.md)
+
+## Descargar
+
+La última versión está en la página de versiones. Allí están el AppImage para Linux, el APK para Android y el instalador para Windows.
+
+![QR code](/docs/stauri_qr.png)
+
+Apunta la cámara del teléfono al código y se abre la misma página.
+
+[Descargar la última versión](https://github.com/magnus-redkin/stauri-app/releases/latest)
 
 ## Hecho y pendiente
 

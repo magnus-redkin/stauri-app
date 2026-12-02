@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderMarkdown, isSafeHref, escapeHtml } from '$lib/utils/markdown';
+import { renderMarkdown, isSafeHref, isSafeImageSrc, escapeHtml } from '$lib/utils/markdown';
 import { readFileSync } from 'node:fs';
 
 describe('renderMarkdown', () => {
@@ -30,5 +30,24 @@ describe('renderMarkdown', () => {
   });
   it('escapeHtml covers the five characters', () => {
     expect(escapeHtml(`<&>"'`)).toBe('&lt;&amp;&gt;&quot;&#39;');
+  });
+});
+
+describe('images in bundled documents', () => {
+  it('renders a local image', () => {
+    const html = renderMarkdown('![QR code](/docs/stauri_qr.png)');
+    expect(html).toContain('<img src="/docs/stauri_qr.png" alt="QR code"');
+  });
+
+  it('refuses a remote image and leaves the alt text', () => {
+    const html = renderMarkdown('![logo](https://example.com/a.png)');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('logo');
+  });
+
+  it('refuses a path that climbs out of the bundle', () => {
+    expect(isSafeImageSrc('../../etc/passwd.png')).toBe(false);
+    expect(isSafeImageSrc('/docs/../secret.png')).toBe(false);
+    expect(isSafeImageSrc('/docs/stauri_qr.png')).toBe(true);
   });
 });
