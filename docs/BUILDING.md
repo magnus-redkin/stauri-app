@@ -173,7 +173,8 @@ direct `make` fails with `unlisted exception` in `sds_lifecycle_request.nim:41`)
 ```bash
 cd ~/ETH/nim-sds   # local copy with submodules
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
-  nix build --no-accept-flake-config --no-link --print-out-paths \
+  nix build --extra-experimental-features 'nix-command flakes' \
+  --no-accept-flake-config --no-link --print-out-paths \
   --option substituters '' \
   'git+file:///home/michael/ETH/nim-sds?submodules=1#libsds-android-arm64'
 ```
