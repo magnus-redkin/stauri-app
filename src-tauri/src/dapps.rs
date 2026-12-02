@@ -275,6 +275,67 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Serialises installation.
+///
+/// The window between "remove the target" and "rename the staging into place"
+/// is small but real, and two installs of the same plugin entering it together
+/// produce exactly the errors seen in the field: one rename lands, the other
+/// then finds a non-empty target (`ENOTEMPTY`) or a staging directory that is
+/// already gone (`ENOENT`). The frontend guard is not enough — a reload of the
+/// page drops it while the Rust call keeps running.
+///
+/// The guard is held only across synchronous code, never across an `await`.
+static INSTALL: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn install_lock() -> &'static Mutex<()> {
+    INSTALL.get_or_init(|| Mutex::new(()))
+}
+
+/// Puts a staged version in place.
+///
+/// `rename` onto an existing **non-empty** directory fails with `ENOTEMPTY`
+/// instead of replacing it, and `Path::exists()` answers `false` for any I/O
+/// error — so the target can be there while the check says otherwise. The target
+/// is removed with `symlink_metadata` as the test, and the rename is retried
+/// once before giving up.
+fn activate(staging: &Path, target: &Path) -> AppResult<()> {
+    for attempt in 0..2u8 {
+        // `symlink_metadata` does not follow a link and does not swallow errors:
+        // what exists is removed, whatever it is.
+        if std::fs::symlink_metadata(target).is_ok() {
+            match std::fs::remove_dir_all(target) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(AppError::io(format!("{}: {e}", target.display())));
+                }
+            }
+        }
+        match std::fs::rename(staging, target) {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt == 0 => {
+                tracing::warn!(
+                    staging = %staging.display(),
+                    target = %target.display(),
+                    error = %e,
+                    "dApp install: activation retried"
+                );
+            }
+            Err(e) => {
+                return Err(AppError::io(format!(
+                    "install: rename {} -> {}: {e}",
+                    staging.display(),
+                    target.display()
+                )));
+            }
+        }
+    }
+    Err(AppError::io(format!(
+        "install: cannot activate {}",
+        target.display()
+    )))
+}
+
 /// Counter for staging directory names; unique within a process run.
 fn next_staging() -> u64 {
     static COUNTER: OnceLock<Mutex<u64>> = OnceLock::new();
@@ -375,22 +436,17 @@ async fn install_manifest(
             e.message
         )));
     }
-    if target.exists() {
-        std::fs::remove_dir_all(&target)
-            .map_err(|e| AppError::io(format!("{}: {e}", target.display())))?;
-    }
-    std::fs::rename(&staging, &target).map_err(|e| {
-        AppError::io(format!(
-            "install: rename {} -> {}: {e}",
-            staging.display(),
-            target.display()
-        ))
-    })?;
+    // Serialised from here to the end of the activation: two attempts must never
+    // share the target or each other's staging directory. Held across
+    // synchronous code only (nothing below awaits), so the future stays `Send`.
+    let _guard = install_lock().lock().unwrap_or_else(|e| e.into_inner());
+    activate(&staging, &target)?;
     std::fs::write(app_root.join("current"), &version)
         .map_err(|e| AppError::io(format!("current: {e}")))?;
     std::fs::write(app_root.join(SOURCE_FILE), source)
         .map_err(|e| AppError::io(format!("source: {e}")))?;
     remove_other_versions(&app_root, &version);
+    drop(_guard);
     tracing::info!(id = %id, version = %version, "dApp installed");
 
     Ok(InstalledDapp {
@@ -1915,6 +1971,68 @@ mod tests {
                 .iter()
                 .all(|u| u.id != "upd")
         );
+    }
+
+    /// The exact failure from the field: `rename` onto a non-empty directory is
+    /// `ENOTEMPTY`, so the target must be gone before the rename, every time.
+    #[test]
+    fn activation_replaces_a_non_empty_target() {
+        let dir = std::env::temp_dir().join(format!("stauri-activate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let staging = dir.join(".0.1.1.staging-1-1");
+        let target = dir.join("0.1.1");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("module.wasm"), b"new").unwrap();
+        std::fs::create_dir_all(target.join("ui")).unwrap();
+        std::fs::write(target.join("ui/index.html"), b"old").unwrap();
+
+        activate(&staging, &target).unwrap();
+
+        assert!(!staging.exists());
+        assert_eq!(std::fs::read(target.join("module.wasm")).unwrap(), b"new");
+        assert!(!target.join("ui").exists(), "the old contents are gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn activation_works_when_the_target_is_absent() {
+        let dir = std::env::temp_dir().join(format!("stauri-activate-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let staging = dir.join(".2.0.0.staging-1-1");
+        let target = dir.join("2.0.0");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("manifest.json"), b"{}").unwrap();
+        activate(&staging, &target).unwrap();
+        assert!(target.join("manifest.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reinstalling_the_same_version_replaces_it() {
+        let _root = test_data_dir();
+        let module = empty_module();
+        let hash = hex(&Sha256::digest(&module));
+        let module_base = serve(MapView::from([("/module.wasm".to_string(), module)]));
+        let files = MapView::from([(
+            "/manifest.json".to_string(),
+            manifest_version(
+                "reins",
+                "0.3.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "",
+            ),
+        )]);
+        let base = serve(files);
+        let address = format!("{base}/manifest.json");
+
+        assert_eq!(
+            dapp_install(address.clone()).await.unwrap().version,
+            "0.3.0"
+        );
+        // A second install of the same version must replace the directory, not
+        // fail on it: users re-paste the address when an update went wrong.
+        assert_eq!(dapp_install(address).await.unwrap().version, "0.3.0");
     }
 
     #[test]
