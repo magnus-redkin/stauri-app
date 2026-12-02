@@ -30,6 +30,21 @@
     data: string;
     fee: string;
     created_at: number;
+    /** EIP-712 summary, present for `eth_signTypedData_v4`. */
+    typed: TypedView | null;
+  }
+
+  interface TypedRow {
+    label: string;
+    value: string;
+    depth: number;
+  }
+
+  interface TypedView {
+    primary_type: string;
+    domain: TypedRow[];
+    fields: TypedRow[];
+    chain_mismatch: boolean;
   }
 
   let request = $state<SignRequest | null>(null);
@@ -127,12 +142,37 @@
       <h2 class="text-lg font-semibold text-foreground">
         {request.kind === 'eth_sendTransaction'
           ? i18n.t('A dApp asks you to send a transaction')
-          : i18n.t('A dApp asks you to sign a message')}
+          : request.kind === 'eth_signTypedData_v4'
+            ? i18n.t('A dApp asks you to sign typed data')
+            : i18n.t('A dApp asks you to sign a message')}
       </h2>
       <p class="mt-1 text-sm text-muted-foreground break-words">{host()}</p>
       <p class="mt-1 font-mono text-xs text-muted-foreground">{request.account}</p>
 
-      {#if request.kind === 'personal_sign'}
+      {#if request.kind === 'eth_signTypedData_v4' && request.typed}
+        <dl class="mt-4 space-y-1 text-sm">
+          <dt class="text-muted-foreground">{i18n.t('Domain')}</dt>
+          {#each request.typed.domain as row (row.label)}
+            <div class="flex gap-2">
+              <dt class="w-24 shrink-0 text-xs text-muted-foreground">{row.label}</dt>
+              <dd class="break-all font-mono text-xs">{row.value}</dd>
+            </div>
+          {/each}
+          <dt class="pt-2 text-muted-foreground">{request.typed.primary_type}</dt>
+          {#each request.typed.fields as row (`${row.label}-${row.depth}`)}
+            <div class="flex gap-2" style="padding-left: {row.depth * 12}px">
+              <dt class="w-24 shrink-0 text-xs text-muted-foreground">{row.label}</dt>
+              <dd class="break-all font-mono text-xs">{row.value}</dd>
+            </div>
+          {/each}
+        </dl>
+
+        {#if request.typed.chain_mismatch}
+          <p class="mt-3 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-warning">
+            {i18n.t('This structure names a network other than the active one')}
+          </p>
+        {/if}
+      {:else if request.kind === 'personal_sign'}
         <p class="mt-4 text-sm text-muted-foreground">{i18n.t('Message')}</p>
         <pre
           class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-3 font-mono text-xs"

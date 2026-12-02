@@ -470,6 +470,24 @@ async fn wallet_request<R: Runtime>(
                     .to_string(),
             )
         }
+        "eth_signTypedData_v4" | "eth_signTypedData" => {
+            let Some(consent) = consent_for(&origin) else {
+                return Ok(serde_json::json!({
+                    "error": { "code": 4100, "message": "connect the wallet first" }
+                })
+                .to_string());
+            };
+            let params = parsed
+                .get("params")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            let chain = crate::config::load_config().chain_id();
+            Ok(
+                crate::wallet_sign::typed_data(&origin, chain, &consent.address, &params)
+                    .await
+                    .to_string(),
+            )
+        }
         "eth_sendTransaction" => {
             let Some(consent) = consent_for(&origin) else {
                 return Ok(serde_json::json!({

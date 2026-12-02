@@ -249,5 +249,10 @@ defines and the `[address, data]` some older clients send) and plain text as wel
 as hex. The signatures are EIP-191 version 0x45 — the same bytes every wallet
 signs for the same text.
 
-`eth_signTypedData_v4` is not implemented yet: it would sign a structure the page
-defines, which needs its own confirmation view rather than a text box.
+`eth_signTypedData_v4` signs a structure, not a text: the dialog lists the domain
+(name, version, chain, contract) and every field of the declared `primaryType`,
+nested structures indented, and warns when the structure names a network other
+than the active one. The summary is built from the structure and the types, never
+from prose the page supplies — a wallet that prints the dApp's own sentence can be
+talked into any sentence. The JSON is handed to `wallet_signTypedDataV4` exactly
+as received, so what the user approved and what is hashed are one input.
