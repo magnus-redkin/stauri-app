@@ -1391,10 +1391,12 @@ host_fn!(ens_quote(user_data: HostState; input: String) -> String {
         // user picks an account.
         crate::ens::validate_username(name).map_err(|e| Error::msg(e.message))?;
         let full = format!("{}.stateofus.eth", name.trim());
-        // status-go's own answer, the same one the confirmation dialog reads:
-        // for `.stateofus.eth` the owner lives in the Status registrar, not in
-        // the ENS registry, so a registry read reports an owned name as free.
-        let owner = crate::ens_eth::ens_owner_of_sync(crate::ens_queue::CHAIN, &full)
+        // The registrar's own record, the same answer status-go gives the
+        // dialog: for `.stateofus.eth` the owner lives in the Status registrar,
+        // not in the ENS registry, so a registry read reports an owned name as
+        // free. The forwarder reaches the chain, not status-go's services, so
+        // the contract is read directly.
+        let owner = crate::ens_eth::stateofus_owner_sync(name)
             .map_err(|e| Error::msg(e.message))?;
         let zero = owner.is_empty()
             || owner.eq_ignore_ascii_case("0x0")

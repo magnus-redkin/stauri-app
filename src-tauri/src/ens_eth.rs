@@ -521,24 +521,37 @@ pub fn quote_sync(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote>
     })
 }
 
-/// Owner of a name as status-go answers it, or an empty string when free.
+/// The Status username registrar on mainnet, from `internal/contracts/registrar`
+/// in status-go. Hardcoded there and here: the contract owns `stateofus.eth`,
+/// so the ENS registry's `owner()` names the registrar, never the person.
+pub const STATEFUS_REGISTRAR: &str = "0xDB5ac1a559b02E12F29fC0eC0e37Be8E046DEF49";
+
+/// `getAccountOwner(bytes32)(address)` on the Status registrar.
+pub fn calldata_account_owner(label_hash: &[u8; 32]) -> Vec<u8> {
+    let mut out = selector("getAccountOwner(bytes32)").to_vec();
+    out.extend(label_hash);
+    out
+}
+
+/// Owner of `<label>.stateofus.eth` as the Status registrar records it.
 ///
-/// Deliberately **not** the raw ENS registry: for `.stateofus.eth` the Status
-/// registrar keeps the owner in its own mapping, and the registry read does not
-/// reflect it — the application itself asks `ens_ownerOf` for exactly this
-/// reason. Going through the forwarder means the plugin's answer and the
-/// dialog's answer come from one source, so they cannot disagree.
+/// The same read status-go performs for `ens_ownerOf`: `UsernameToLabel` is
+/// `keccak256` of the bare label, and the answer comes from the registrar, not
+/// from the ENS registry, where these names have no owner of their own. Written
+/// as a plain `eth_call` because the plugin's quote is synchronous — the RPC
+/// forwarder reaches the chain, while status-go's service methods are not on
+/// that path.
 ///
 /// # Errors
-/// `Network` when the call fails; the error is not swallowed: an empty answer
-/// would make a taken name look free.
-pub fn ens_owner_of_sync(chain_id: u64, full_name: &str) -> AppResult<String> {
-    let answer = rpc_call_sync(
-        chain_id,
-        "ens_ownerOf",
-        serde_json::json!([chain_id, full_name]),
-    )?;
-    Ok(answer.as_str().unwrap_or_default().to_string())
+/// `Network` when the call fails. A free name answers with the zero address,
+/// returned as is, not as an error.
+pub fn stateofus_owner_sync(label: &str) -> AppResult<String> {
+    let digest: [u8; 32] = Keccak256::digest(label.trim().to_lowercase().as_bytes()).into();
+    decode_address(&eth_call_sync(
+        CHAIN_MAINNET,
+        STATEFUS_REGISTRAR,
+        &calldata_account_owner(&digest),
+    )?)
 }
 
 /// The async form of [`quote_sync`], for commands.
@@ -860,6 +873,21 @@ pub async fn register(chain_id: u64, purchase: &Purchase, password: &str) -> App
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reference values from `cast keccak "stauri"` and
+    /// `cast sig "getAccountOwner(bytes32)"`: the encoding of the read the plugin
+    /// makes must not drift from what the registrar expects.
+    #[test]
+    fn the_status_registrar_read_is_encoded_correctly() {
+        let digest: [u8; 32] = Keccak256::digest(b"stauri").into();
+        assert_eq!(
+            hex(&digest),
+            "acd5548f3e7320f96ad50312daeed096131c7a6f424802a0cc8821d89dcce57f"
+        );
+        let calldata = calldata_account_owner(&digest);
+        assert_eq!(hex(&calldata[..4]), "aacffccf");
+        assert_eq!(calldata.len(), 36, "selector and one word");
+    }
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
