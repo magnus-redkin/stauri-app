@@ -23,9 +23,32 @@ Sin ello, cambiar de red pediría reiniciar la aplicación.
 
 ENS es un nombre legible para una dirección: en lugar de una larga cadena de caracteres, la gente ve `yourname.eth` y puede pagarle.
 
-En Stauri: abrir Perfil, elegir el nombre ENS, comprobar si está libre, mirar el precio y confirmar. El nombre se registra en el subdominio de Status (`yourname.stateofus.eth`) y pertenece a su dirección. Cuesta una tasa anual en ETH más la comisión de la red.
+Registro de `<name>.stateofus.eth` en el registrador de Status: la cuota se paga en STT (Sepolia) / SNT (mainnet), y el gas en ETH de esa misma red.
 
-Un nombre no es un nombre de usuario: no ayuda a que nadie le encuentre en el mensajero, facilita que le paguen.
+Hay que instalar el plugin ENS: Stauri → dApps → Examples, pulsar ENS y luego «instalar plugin». O pegar la dirección: https://github.com/magnus-redkin/stauri-dapp-ens
+
+Qué debe haber en la cartera:
+
+| Qué | Cuánto | Para qué |
+|---|---|---|
+| SNT (ERC-20 en Ethereum) | ≥ 10 SNT | el depósito del nombre, va al registrador |
+| ETH (EVM) | ≥ 0.001 ETH | gas; con los precios actuales basta 0.0001 |
+
+Los 10 SNT (unos 6 céntimos) se recuperan al año.
+
+Tres formas de conseguir SNT:
+
+1. Retirar de un exchange. Comprar SNT y retirarlo por Ethereum (ERC-20) a la dirección de Wallet/Receive. Ojo: también existe «SNT» en otras redes (BNB Chain) — hace falta Ethereum mainnet.
+2. Intercambiar dentro de la app. Si hay ETH, abrir la pestaña Swap (solo mainnet): ETH → SNT.
+3. Una transferencia de un conocido — 10 SNT más el gas para él.
+
+Tres confirmaciones — y el nombre es tuyo.
+
+¿Por qué comprar SNT necesita ETH y no basta con USDT?
+
+Una cartera de Telegram, por ejemplo, puede cambiar USDT por ETH sin tener ETH, y Status, construido sobre Ethereum, no puede. La explicación es simple: la cartera de Telegram es custodial, el cambio ocurre en su libro interno sin blockchain — por eso no hay gas. Stauri es no custodial: las claves son tuyas, cada operación es una transacción real en Ethereum y la red cobra gas. Es el precio del control: nadie puede congelar ni cancelar tu transacción, pero tampoco pagarla por ti.
+
+Un nombre `.eth` — en el mismo plugin elegir el tipo de nombre: `.eth`, si está libre, cuesta unos 5 $. (En el momento de escribir esto no disponible por fallos del registrador.)
 
 [ENS](https://ens.domains)
 
@@ -61,17 +84,17 @@ Lo que funciona hoy y lo que viene. La lista es corta a propósito: solo lo que 
 - Perfil: crear, PIN, iniciar sesión, frase semilla, nombre para mostrar.
 - Chats, canales, contactos, comentarios.
 - Cartera: activos, enviar, recibir, intercambiar; nombre ENS.
-- Market, fuentes externas, dApps en ventanas separadas.
-- Cuatro temas, cuatro idiomas.
-- Compilación para Android; cambio de red sin reiniciar.
+- Market, Notes y ENS como plugins; fuentes externas; dApps en ventanas separadas con
+  `window.ethereum`, firma y transacciones.
+- Cinco temas, cuatro idiomas.
+- Compilación para Android y Windows; cambio de red sin reiniciar.
 
 **PENDIENTE**
 
-- Compilación para Windows.
-- Nombres `.eth` en Stauri: registrar, renovar y configurar registros sin un
-  navegador dApp. Plan y etapas: [nombres `.eth`](en/ens_eth.md).
+- Compilación para iOS y macOS.
+- Renovar nombres y configurar registros desde el plugin ENS.
 - Comprar cripto con dinero fiat (por ahora, marcador).
-- `window.ethereum` en las ventanas de dApp.
+- Envío de mensajes desde plugins y un proveedor EIP-1193 dentro de su interfaz.
 - Historial de transacciones, NFT, puente.
 - Keycard, notificaciones push.
 

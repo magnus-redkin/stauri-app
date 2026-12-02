@@ -21,11 +21,34 @@ Without it, switching networks would ask to restart the application.
 
 ## How do I get an ENS name?
 
-ENS is a human-readable name for an address: instead of a long string of characters, people see `yourname.eth` and can send to it.
+ENS is a human-readable name for an address: instead of a long string of characters people see `yourname.eth` and can pay to it.
 
-In Stauri: open Profile, choose the ENS name, check whether it is free, look at the price, and confirm. The name is registered in the Status subdomain (`yourname.stateofus.eth`) and belongs to your address. It costs a yearly fee in ETH plus network commission.
+Registration of `<name>.stateofus.eth` with the Status registrar: the fee is paid in STT (Sepolia) / SNT (mainnet), and gas in ETH of the same network.
 
-A name is not a username: it does not help anyone find you in the messenger, it makes payments to you easier.
+Install the ENS plugin: Stauri → dApps → Examples, click ENS, then "install plugin". Or paste the address: https://github.com/magnus-redkin/stauri-dapp-ens
+
+What your wallet needs:
+
+| What | How much | Why |
+|---|---|---|
+| SNT (ERC-20 on Ethereum) | ≥ 10 SNT | the deposit for the name, goes to the registrar |
+| ETH (EVM) | ≥ 0.001 ETH | gas; at today's prices 0.0001 is enough |
+
+The 10 SNT (about 6 cents) comes back after a year.
+
+Three ways to get SNT:
+
+1. Withdraw from an exchange. Buy SNT and withdraw it over Ethereum (ERC-20) to the address from Wallet/Receive. Note: "SNT" also exists on other networks (BNB Chain) — you need Ethereum mainnet.
+2. Swap inside the app. If you have ETH, open the Swap tab (mainnet only): ETH → SNT.
+3. A transfer from a friend — 10 SNT plus gas for them.
+
+Three confirmations of the prompts — and the name is yours.
+
+Why does buying SNT need ETH, when USDT alone is not enough?
+
+A Telegram wallet, for instance, can swap USDT to ETH without having ETH, while Status, built on Ethereum, cannot. The explanation is simple: a Telegram wallet is custodial, the swap happens in its internal ledger with no blockchain involved — so no gas. Stauri is non-custodial: the keys are yours, every operation is a real Ethereum transaction, and the network charges gas. That is the price of control: nobody can freeze or cancel your transaction, and nobody can pay for it either.
+
+A `.eth` name — in the same plugin choose the name type: `.eth`, if free, costs about $5. (At the time of writing unavailable due to some registrar glitches.)
 
 [ENS](https://ens.domains)
 

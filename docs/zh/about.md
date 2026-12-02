@@ -23,9 +23,32 @@ Stauri 构建与 Status 相同的引擎——官方 `status-go`——不做任�
 
 ENS 是地址的可读名称：别人看到 `yourname.eth` 而不是一长串字符，并可以向它付款。
 
-在 Stauri 中：打开资料页，选择 ENS 名称，检查是否可用，查看价格并确认。名称注册在 Status 的子域（`yourname.stateofus.eth`）下，属于您的地址。费用为每年一笔 ETH 加网络手续费。
+在 Status 注册器中注册 `<name>.stateofus.eth`：费用以 STT（Sepolia）/ SNT（mainnet）支付，gas 用同一网络的 ETH 支付。
 
-名称不是用户名：它不帮助人们在聊天中找到您，而是让付钱给您更容易。
+需要安装 ENS 插件：Stauri → dApps → Examples，点击 ENS，然后「安装插件」。或直接输入地址：https://github.com/magnus-redkin/stauri-dapp-ens
+
+钱包里需要有什么：
+
+| 什么 | 多少 | 用途 |
+|---|---|---|
+| SNT（Ethereum 上的 ERC-20） | ≥ 10 SNT | 名称押金，交给注册器 |
+| ETH（EVM） | ≥ 0.001 ETH | gas；按当前价格 0.0001 也够 |
+
+10 SNT（约 6 美分）一年后可以取回。
+
+获取 SNT 的三种方式：
+
+1. 从交易所提现。买入 SNT，并通过 Ethereum（ERC-20）提到 Wallet/Receive 中的地址。注意：其他网络（BNB Chain）上也有「SNT」——需要的是 Ethereum mainnet。
+2. 在应用内兑换。如果有 ETH，打开 Swap 标签页（仅 mainnet）：ETH → SNT。
+3. 由朋友转账——10 SNT 加上给他的 gas。
+
+三次确认——名称就是你的了。
+
+为什么买 SNT 需要 ETH，而只有 USDT 不够？
+
+例如 Telegram 钱包可以在没有 ETH 的情况下把 USDT 换成 ETH，而基于 Ethereum 的 Status 不能。原因很简单：Telegram 钱包是托管式的，兑换发生在它的内部账本里，不涉及区块链——所以没有 gas。Stauri 是非托管式的：密钥在你手里，每一步操作都是真实的 Ethereum 交易，网络要收 gas。这就是掌握控制权的代价：没有人能冻结或取消你的交易，也没有人能替你付这笔钱。
+
+`.eth` 名称——在同一插件中选择名称类型：`.eth`，如果空闲，约 5 美元。（书写时因注册器的某些故障暂不可用。）
 
 [ENS](https://ens.domains)
 
