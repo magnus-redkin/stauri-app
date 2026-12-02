@@ -1398,6 +1398,9 @@ host_fn!(ens_quote(user_data: HostState; input: String) -> String {
         // the contract is read directly.
         let owner = crate::ens_eth::stateofus_owner_sync(name)
             .map_err(|e| Error::msg(e.message))?;
+        // Logged at info: this is the one value that tells a wrong answer from a
+        // stale build, and it is not secret.
+        tracing::info!(name = %full, owner = %owner, "ens: .stateofus.eth owner read");
         let zero = owner.is_empty()
             || owner.eq_ignore_ascii_case("0x0")
             || owner
