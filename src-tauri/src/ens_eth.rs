@@ -521,18 +521,24 @@ pub fn quote_sync(chain_id: u64, input: &str, years: u32) -> AppResult<EthQuote>
     })
 }
 
-/// Owner of any full ENS name (`name.eth`, `name.stateofus.eth`), or an empty
-/// string when nobody owns it.
+/// Owner of a name as status-go answers it, or an empty string when free.
 ///
-/// Only the registry is read, so this answers for a name under any root without
-/// knowing its registrar — that is what the plugin's availability check needs
-/// for `.stateofus.eth`, whose price comes from a different place.
+/// Deliberately **not** the raw ENS registry: for `.stateofus.eth` the Status
+/// registrar keeps the owner in its own mapping, and the registry read does not
+/// reflect it — the application itself asks `ens_ownerOf` for exactly this
+/// reason. Going through the forwarder means the plugin's answer and the
+/// dialog's answer come from one source, so they cannot disagree.
 ///
 /// # Errors
-/// `Network` when the registry cannot be read.
-pub fn owner_of_sync(chain_id: u64, full_name: &str) -> AppResult<String> {
-    let node = crate::ens::namehash(full_name);
-    decode_address(&eth_call_sync(chain_id, REGISTRY, &calldata_owner(&node))?)
+/// `Network` when the call fails; the error is not swallowed: an empty answer
+/// would make a taken name look free.
+pub fn ens_owner_of_sync(chain_id: u64, full_name: &str) -> AppResult<String> {
+    let answer = rpc_call_sync(
+        chain_id,
+        "ens_ownerOf",
+        serde_json::json!([chain_id, full_name]),
+    )?;
+    Ok(answer.as_str().unwrap_or_default().to_string())
 }
 
 /// The async form of [`quote_sync`], for commands.

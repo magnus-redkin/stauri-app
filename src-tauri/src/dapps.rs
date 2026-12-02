@@ -1391,14 +1391,22 @@ host_fn!(ens_quote(user_data: HostState; input: String) -> String {
         // user picks an account.
         crate::ens::validate_username(name).map_err(|e| Error::msg(e.message))?;
         let full = format!("{}.stateofus.eth", name.trim());
-        let owner = crate::ens_eth::owner_of_sync(crate::ens_queue::CHAIN, &full)
+        // status-go's own answer, the same one the confirmation dialog reads:
+        // for `.stateofus.eth` the owner lives in the Status registrar, not in
+        // the ENS registry, so a registry read reports an owned name as free.
+        let owner = crate::ens_eth::ens_owner_of_sync(crate::ens_queue::CHAIN, &full)
             .map_err(|e| Error::msg(e.message))?;
-        let taken = !owner.is_empty() && !owner.chars().all(|c| c == '0');
+        let zero = owner.is_empty()
+            || owner.eq_ignore_ascii_case("0x0")
+            || owner
+                .trim_start_matches("0x")
+                .chars()
+                .all(|c| c == '0');
         return Ok(serde_json::json!({
             "name": full,
             "domain": crate::ens_queue::DOMAIN_STATEFUS,
-            "available": !taken,
-            "owner": if taken { owner } else { String::new() },
+            "available": zero,
+            "owner": if zero { String::new() } else { owner },
             "price": Value::Null,
             "currency": "SNT",
         })
