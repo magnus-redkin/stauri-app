@@ -16,7 +16,7 @@
   import { i18n } from '$lib/i18n';
   import { formatUnits } from '$lib/utils/amount';
   import { formatError } from '$lib/utils/errors';
-  import { walletState } from '$lib/stores/walletStore.svelte';
+  import { walletState, loadWallet } from '$lib/stores/walletStore.svelte';
 
   interface EnsRequest {
     id: string;
@@ -84,8 +84,15 @@
     quoteError = '';
     error = '';
     password = '';
+    // The account list is filled by the wallet loader, which normally runs when
+    // the Wallet section is opened. A dApp may ask first, and `.stateofus.eth`
+    // is priced for the paying address — quoting before one is known sends an
+    // empty address and comes back as "invalid wallet address".
+    if (walletState.addresses.length === 0) {
+      await loadWallet();
+    }
     account = account || walletState.address || walletState.addresses[0] || '';
-    await refreshQuote();
+    if (account) await refreshQuote();
   }
 
   /**
@@ -97,6 +104,8 @@
    */
   async function refreshQuote(): Promise<void> {
     if (!request) return;
+    // Nothing to quote yet: the first quote arrives once an account is chosen.
+    if (request.domain === 'stateofus' && !account) return;
     quoteError = '';
     try {
       if (request.domain === 'stateofus') {
@@ -159,12 +168,28 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && request) void cancel();
+  }}
+/>
+
 {#if request}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
     <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-lg">
-      <h2 class="text-lg font-semibold text-foreground">
-        {i18n.t('A dApp asks to register a name')}
-      </h2>
+      <div class="flex items-start justify-between gap-2">
+        <h2 class="text-lg font-semibold text-foreground">
+          {i18n.t('A dApp asks to register a name')}
+        </h2>
+        <button
+          class="rounded-md border border-border px-2 py-1 text-sm text-muted-foreground hover:bg-secondary"
+          onclick={cancel}
+          aria-label={i18n.t('Cancel')}
+          title={i18n.t('Cancel')}
+        >
+          ✕
+        </button>
+      </div>
       <p class="mt-1 text-sm text-muted-foreground">
         {#if request.domain === 'stateofus'}
           {request.name}.stateofus.eth · SNT
