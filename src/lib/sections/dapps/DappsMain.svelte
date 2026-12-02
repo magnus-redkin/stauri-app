@@ -59,7 +59,7 @@
    * for every change made in Settings while the frame is up. A frame created
    * afterwards reads `?theme=` from its URL, which the store appends.
    */
-  let frameEl: HTMLIFrameElement | null = null;
+  let frameEl = $state<HTMLIFrameElement | null>(null);
 
   $effect(() => {
     // Dependencies, read on purpose: the effect runs on a theme change and on a

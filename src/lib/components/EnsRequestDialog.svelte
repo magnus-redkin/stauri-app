@@ -11,7 +11,7 @@
    * problem), and hands the request to `ens_confirm_request`, which runs the
    * transactions in the background.
    */
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { i18n } from '$lib/i18n';
   import { formatUnits } from '$lib/utils/amount';
@@ -60,6 +60,8 @@
   let password = $state('');
   let busy = $state(false);
   let error = $state('');
+  /** The field the user is here for: the dialog exists to ask for the password. */
+  let passwordInput = $state<HTMLInputElement | null>(null);
 
   onMount(() => {
     void poll();
@@ -92,6 +94,11 @@
       await loadWallet();
     }
     account = account || walletState.address || walletState.addresses[0] || '';
+    // Focus before the price arrives, not after: the password is the one thing
+    // this dialog needs from the user, and typing it should not wait for a
+    // network round trip.
+    await tick();
+    passwordInput?.focus();
     if (account) await refreshQuote();
   }
 
@@ -252,9 +259,19 @@
       <label class="mt-3 block text-sm">
         <span class="text-muted-foreground">{i18n.t('Password')}</span>
         <input
+          bind:this={passwordInput}
           type="password"
           class="mt-1 w-full rounded-md border border-border bg-background px-3 py-2"
           bind:value={password}
+          onkeydown={(e) => {
+            // A short entry is a slip, not a confirmation: Enter mid-typing must
+            // not start a purchase. Six characters is shorter than any real
+            // profile password, so this only filters obvious accidents.
+            if (e.key === 'Enter' && password.length > 5 && ready && account && !busy) {
+              e.preventDefault();
+              void confirm();
+            }
+          }}
           autocomplete="current-password"
         />
       </label>
