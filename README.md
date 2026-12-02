@@ -2,180 +2,170 @@
 
 [`README_ru.md`](README_ru.md)
 
-**Stauri** is a lightweight desktop client for the Status ecosystem, being developed as an actively growing alternative to the official `status-desktop`.
+**Stauri** is a lightweight client for the Status ecosystem — an actively growing
+alternative to the official `status-desktop`.
 
-Built on **Tauri (Rust)** and **Svelte 5**, Stauri runs `status-go` as a **library inside its own process**. The same Rust code drives the desktop and Android builds: no child process, no local port, no separate backend to keep alive. This preserves the full power of `status-go` while providing a modern, fast, and flexible user interface.
+It runs `status-go` as a **library inside its own process**: no child process, no local
+port for the backend, no separate service to keep alive. The same Rust code drives
+desktop and Android. The interface is **Tauri + Svelte 5** (any frontend framework would
+do), chosen over the Nix/QML toolchain of `status-desktop` for **fast iteration**: one
+command starts the app, one test run covers the logic.
 
-## 🔧 Two things worth knowing before you trust the binary
+## On top of `status-go`
 
-**1. `status-go` is vanilla upstream.** The build uses the pinned commit `dc85256`
-(`develop`), with no patches of ours. The one change Stauri used to carry —
-`CloseAccounts`, which lets the app reopen the account database when it switches
-networks — was accepted upstream in
-[status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106), so the
-fork and the local patch are gone. Nothing in the library is Stauri-specific any more.
+The engine is **vanilla upstream** `status-go`, pinned at commit `dc85256`. There is no
+fork and no patch of ours any more: the one change Stauri needed — `CloseAccounts`, so a
+host can reopen the account database when it switches networks — was accepted upstream in
+[status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106). Nothing in
+the library is Stauri-specific.
 
-**2. The key material lives in its own folder.** [`src-tauri/src/core/`](src-tauri/src/core/)
-holds the PIN envelope (Argon2id + AES-GCM), the seed phrase, pairing, the RPC forwarder
-and every status-go FFI call. Everything else — chats, wallet screens, market, dApps — is
-business logic that sits outside it. The folder is a marker, not a compiler lock: what
-enforces it is `.github/CODEOWNERS` (every change there needs review) and
-`core/surface.rs`, a test that fails if the set of core files or the command surface
-changes silently. Details: [`docs/en/architecture.md`](docs/en/architecture.md) §1.2.
+## Core
 
-## ✨ Expected advantages over `status-desktop`
+- **A Rust core holds what must not escape it.** Cryptography and every call into
+  `status-go` live in [`src-tauri/src/core/`](src-tauri/src/core/): the PIN envelope
+  (Argon2id + AES-GCM), the seed phrase, pairing, the RPC forwarder. Everything else is
+  business logic and could be written in any language — Nim, Go, Rust.
+- **The network is chosen before sign-in.** Mainnet or a testnet is picked on the entry
+  screen, and each network has its own data directory (`.../mainnet/`,
+  `.../sepolia/`). Changing the network means using another profile; profiles, history
+  and keystores never mix.
+- **A protected local contour.** The backend runs in-process; the only surface it exposes
+  is a loopback RPC forwarder with a secret kept in a `0600` file, never logged and never
+  printed.
+- **A signature never leaves Rust.** A page or a plugin names an *intent*; the hash, the
+  password and the signed bytes stay in the core.
+- **Explicit layer boundaries.** `.github/CODEOWNERS` requires review for every change in
+  the core, and `core/surface.rs` fails if the set of core files or the command surface
+  changes silently.
+- **Decisions are documented where they live.** A module's `//!` header explains why it
+  exists and what it refuses to do; `docs/` holds the longer arguments.
 
-- **Modern stack (Svelte 5 + Tailwind CSS):** Provides a faster and more responsive UI compared to the Nim/QML stack, significantly improving development speed and usability.
-- **Modular architecture:** Clear separation of responsibilities (Chat, Wallet, dApp browser). This simplifies maintenance of the codebase, its extension, and adaptation to new features.
-- **Security through isolation:** dApps open in isolated Tauri WebView windows, reducing the attack surface compared to a monolithic QML application. A future update will add safe `window.ethereum` injection with granular permissions.
-- **Native cross-platform support:** Tauri provides native support for Windows, macOS, and Linux "out of the box" with a minimal bundle size.
-- **Extensibility by design:** The separation of UI and the Rust backend makes it easy to plug in custom extensions and features without touching the core of the Status protocol.
+## Plugins
 
-## ⚙️ Network configuration
+Stauri has **two capabilities of its own — messages and the wallet — and a plugin system
+around them.** A plugin (a dApp) is written in any language, compiled to wasm, and does
+not have to be Tauri: Market is Rust, Notes and ENS are Nim.
 
-By default, Stauri connects to **Ethereum Mainnet** and the **Production Waku fleet**. However, you can easily switch to testnets or use custom RPCs for development.
+- **A plugin receives Stauri's capabilities** through host functions with explicit
+  permissions and a confirmation dialog where it matters. Today that is the notes log,
+  its own storage, ENS registration and the wallet's read-only data; sending messages as
+  a plugin is the next host function.
+- **An arbitrary dApp gets the wallet automatically and no messages.** A page opened in a
+  dApp window finds `window.ethereum` before its own scripts run: EIP-1193 and EIP-6963,
+  consent per origin with an account chooser, `personal_sign`, `eth_sendTransaction`, and
+  `eth_signTypedData_v4` with a rendered EIP-712 summary. It never sees the password, the
+  key, or a way to sign bytes of its own choosing.
 
-### 🛡️ Data isolation
-Each network has its own directory: mainnet lives in `.../stauri/mainnet/`, testnets in
-`.../stauri/sepolia/` and `.../stauri/holesky/`. Profiles, history and keystores never
-mix, and switching networks re-points the backend at the chosen directory in place (no
-restart) — see the patch note above.
+That makes Stauri a **protected platform for plugins**:
 
-### 🖥️ UI indication
-When connected to a testnet, Stauri provides clear visual cues:
-- An orange warning banner at the top of the app.
-- Detailed network information (Network name, Chain ID, RPC URL, Waku Fleet) shown in the left sidebar under Profile.
+- the manifest is fetched over HTTPS, and the module and UI bundle are checked against
+  their SHA-256 before anything is written;
+- the module runs in a wasm sandbox with WASI off, no network, no files, only the host
+  functions its manifest declares, and limits on fuel, memory and time;
+- the plugin UI is served from a loopback server on an isolated origin with a network-less
+  CSP; the only channel to Stauri is a `postMessage` bridge (`call`, `getState`, `close`,
+  theme, shortcuts);
+- installing and updating is always a user decision, and an update that asks for new
+  permissions shows the difference before it is accepted.
 
-## 📚 Documentation
+Two plugins ship as working examples and templates:
+[**Notes**](https://github.com/magnus-redkin/stauri-dapp-notes) (a notebook kept in the
+user's own log) and [**ENS**](https://github.com/magnus-redkin/stauri-dapp-ens) (`.eth`
+and `.stateofus.eth` registration).
 
-All documents live in [`docs/en/`](docs/en/).
+## Messages: AKK, not communities
 
-- [`docs/en/architecture.md`](docs/en/architecture.md) — overall architecture, layers, data flow, the safety core, the network switch.
-- [`docs/en/web3im.md`](docs/en/web3im.md) — Web3, wallets and distributed messengers without jargon.
-- [`docs/en/comparison.md`](docs/en/comparison.md) — Stauri and Status: what is compared, differences, trade-offs, Logos.
-- [`docs/en/auth_and_sync.md`](docs/en/auth_and_sync.md) — PIN, envelopes, profiles, pairing.
-- [`docs/en/networks_and_balances.md`](docs/en/networks_and_balances.md) — the path from the backend to a balance on screen, the RPC forwarder, where it breaks.
-- [`docs/en/providers_and_dapps.md`](docs/en/providers_and_dapps.md) — external data sources, stores, dApp isolation.
-- [`docs/en/akk_scheme.md`](docs/en/akk_scheme.md) — the Author → Channel → Comments scheme and how it maps onto `status-go`.
-- [`docs/en/status_outdated_architecture.md`](docs/en/status_outdated_architecture.md) — why `status-go` is built the way it is (reference).
-- [`docs/en/nix-qml_vs_tauri-svelte.md`](docs/en/nix-qml_vs_tauri-svelte.md) — the two toolchains compared.
-- [`docs/en/tests.md`](docs/en/tests.md) — test levels, what is covered, what is checked by hand.
-- [`docs/BUILDING.md`](docs/BUILDING.md) — building `libstatus.so` and `libsds.so` in Nix and how the app loads them.
+Unlike `status.app`, Stauri's messages are **Author → Channel → Comments**, without
+Communities as a user-facing concept. Each channel is backed by a technical community
+with a technical `general` channel — the machinery Status uses — but the user never sees
+it as a community.
 
-## 🧩 What is already implemented
+Why: Stauri connects to channels it does not own, including **Telegram feeds read through
+RSS**, where communities do not exist at all. A model built around communities leaves
+those sources homeless; AKK treats every source as a channel and keeps them in one list.
+Details: [`docs/en/akk_scheme.md`](docs/en/akk_scheme.md).
 
-### 💼 Wallet
+## Documentation
 
-The main wallet screen — 5 tabs: **Assets / Send / Receive / Buy / Swap**.
+All documents live in [`docs/en/`](docs/en/) (mirrors in `ru/`, `zh/`, `es/`).
 
-- **Assets** — token list grouped by `(symbol, chainGroup)`, where `chainGroup` = EVM (Ethereum, Optimism, Arbitrum, Base), BSC (Binance), or chainId. Icons come from `cryptocurrency-icons` (by symbol), with fallback to Trust Wallet Assets (by contract address) cached in `localStorage`, and a final fallback to the first letter. Zero balances are not discarded; `hasError` is shown as a label.
-- **Send** — token, recipient, amount, fee estimate, then build → sign → send through the local RPC forwarder; the signature never leaves Rust.
-- **Receive** — address and QR code (via `api.qrserver.com`), with a "Copy" button.
-- **Buy** — placeholder; OnRamp providers are planned.
-- **Swap** — quote and swap through the Router, with slippage and fee display; mainnet only (testnet liquidity does not exist).
+- [architecture](docs/en/architecture.md) — layers, data flow, the safety core, the
+  network switch.
+- [auth and sync](docs/en/auth_and_sync.md) — PIN, envelopes, profiles, pairing.
+- [networks and balances](docs/en/networks_and_balances.md) — from the backend to a
+  balance on screen, the RPC forwarder, where it breaks.
+- [providers and dApps](docs/en/providers_and_dapps.md) — data sources, stores, dApp
+  isolation.
+- [dApp connection](docs/en/dapp-connect.md) — the EIP-1193 provider, signing, the plugin
+  contract and host functions.
+- [AKK scheme](docs/en/akk_scheme.md) — Author → Channel → Comments on top of `status-go`.
+- [comparison](docs/en/comparison.md) — Stauri and Status: what is compared, trade-offs.
+- [web3im](docs/en/web3im.md) — Web3, wallets and distributed messengers without jargon.
+- [tauri-svelte vs nix-qml](docs/en/nix-qml_vs_tauri-svelte.md) — the two toolchains.
+- [tests](docs/en/tests.md) — test levels, what is covered, what is checked by hand.
 
-In the left column — account info (`All accounts`, token count, shortened address) and a **Manage accounts** link (Wallet icon + pencil).
+## What works today
 
-### 📈 Market
+- Login and profiles: PIN per profile (Argon2id → AES-GCM), profile picker, LAN pairing,
+  seed phrase shown from Rust only.
+- Networks: mainnet/testnet chosen before sign-in, per-network data directory, switching
+  in place without a restart.
+- Chat: list, search, sending, contacts and requests, channels; Telegram/RSS feeds appear
+  in the same list.
+- Wallet: assets with grouping and icons, send, receive with QR, swap through the router;
+  buy and history are still missing.
+- ENS: `.stateofus.eth` from the profile, and `.eth` / `.stateofus.eth` from the ENS
+  plugin.
+- dApp windows with the wallet: `window.ethereum`, consent per origin, message and typed
+  data signing, transactions.
+- Plugins: install from a repository or a manifest URL, isolated UI, theme and shortcuts
+  bridged from Stauri, updates with a permission diff.
+- Themes: Maroon, Light, Dark (default, in the spirit of Remix), Green, Blue; four
+  languages (en/ru/zh/es); font size; update check.
 
-A separate module that **does not depend on `status-go`**:
+## Shortcomings
 
-- `src-tauri/src/market.rs` — Tauri command `fetch_market_data`, which calls CoinGecko (`/coins/markets`) via `reqwest`, passes `x-cg-demo-api-key` from `.env`, and caches the response for 60 seconds.
-- `MarketMain.svelte` — top-50 coin table (price, 24h, volume, market cap), icons from CoinGecko (`image` URL).
-- The `COINGECKO_KEY` is read via `dotenv` on Rust startup. If missing — Market shows the error "COINGECKO_KEY is not set".
+- **Nix build of the libraries.** `libstatus.so` and `libsds.so` must be built in the same
+  Nix environment (same glibc, same ABI); a mismatch crashes the app while loading
+  `libsds.so`. `CGO_LDFLAGS`/`CGO_CFLAGS` from the shell inject host libraries and break
+  the build — they must be unset.
+- **A library, not a process.** A crash inside `status-go` takes the whole app down, and
+  the backend cannot be updated independently of the UI. Accepted: one build pipeline
+  instead of two, identical Rust on desktop, Android and Windows.
+- **Relay peers before sending.** A message published before the node has Waku relay peers
+  is dropped silently while the send RPC still reports success.
+- **Feature gaps:** buy, history, NFTs, bridge, Keycard; plugin access to sending
+  messages; an EIP-1193 provider for plugin UIs (the external dApp windows already have
+  one).
+- **`status-go` caches.** RPC clients are cached for the process lifetime and the balance
+  cache is not invalidated — see
+  [networks and balances](docs/en/networks_and_balances.md).
 
-Why this way: `status-go` can return market data, but that pulls in a dependency on `market-proxy` and its caches. For Stauri it's simpler and cleaner to call CoinGecko directly from Rust.
+## Building from source
 
-### 💬 Chat and contacts
-
-- Chat list (`ChatLeft`), message window (`ChatMain`), search, sending.
-- Contacts (`ContactsLeft`, `ContactsMain`), adding by public key, accepting requests.
-- Unread request badge in the sidebar.
-
-### 🔐 Profile
-
-- Account info (Profile ID, Public Key, Network, Chain ID, RPC, Waku Fleet).
-- Profile editing (Display Name).
-- ENS name registration (`name.stateofus.eth`) from the profile, with availability and price checked before signing.
-- Seed phrase screen: the phrase is held in Rust and shown word by word; nothing leaks into the webview.
-- PIN per profile (Argon2id → AES-GCM envelope), a profile picker on the entry screen, and "Code for sync" to move a profile to another device over the LAN.
-- Disconnect.
-
-### 🖥️ Settings
-
-- Language: **English / Русский / 中文 / Español**.
-- Theme: **Maroon / Light / Dark / Green**.
-- Font size (12–20 px).
-- Update check at start and hourly; a coloured "Update Stauri to <version>" badge when a release is available.
-
-### 📰 External feeds
-
-RSS/Atom and Telegram channels through `providers.rs`, shown in the chat list with their source.
-
-### 🌐 dApp windows
-
-`open_dapp_window` creates an isolated Tauri WebView window with an external URL. A future update will add safe `window.ethereum` injection with granular permissions.
-
-## ⚠️ Known limitations and challenges
-
-- **Nix build of the libraries:** `libstatus.so` and `libsds.so` must be built **in the same Nix environment** (same glibc, same ABI). A mismatch crashes the app with `SIGSEGV` when `libsds.so` is loaded. See `BUILDING.md` for details.
-- **`CGO_LDFLAGS`/`CGO_CFLAGS`:** local variables (vosk, whisper, portaudio, onnxruntime) inject system libraries (e.g., `libmp3lame` built against glibc 2.43) and break the Nix build. Before `make statusgo-shared-library` in the Nix shell, run `unset CGO_LDFLAGS CGO_CFLAGS`.
-- **Nix interpreter in `libstatus.so`:** the library carries a `/nix/store` `RUNPATH`, so on a machine without that store it fails to load its own dependencies. `release.sh` rewrites it with `patchelf` to an `$ORIGIN`-relative `RPATH`.
-- **AppImage and Nix glibc:** an AppImage built with Nix-built libraries may crash on systems with a different glibc (e.g., Ubuntu 26.04). The release build needs a pipeline that avoids Nix for production binaries.
-- **A library, not a process:** a crash or an unrecovered panic inside `status-go` now takes the whole app down, and the backend cannot be updated independently of the UI. This was an accepted trade-off: the price is one shared build pipeline instead of two, and identical Rust code on desktop, Android and Windows.
-- **Relay peers before sending:** a message published before the node has Waku relay peers is dropped silently, while the send RPC still returns success. A contact request sent seconds after login can therefore never arrive.
-- **`status-go` caches:** RPC clients are cached forever; the balance cache is not invalidated. This requires a specific startup order and a local RPC forwarder (see [`docs/en/networks_and_balances.md`](docs/en/networks_and_balances.md)).
-- **Feature completeness:** Buy, history, NFT, bridge and Keycard are still missing; `window.ethereum` injection is planned.
-
-## 🚀 Current status
-
-Stauri is in an active prototyping phase. The following key features already work:
-
-- `status-go` loaded in-process from `libstatus.so`; per-network `dataDir` isolation stays.
-- Signals from status-go through a C callback, forwarded to the webview as a Tauri event (`node.login`, `node.stopped`, `messages.new`).
-- Account creation and login, PIN per profile, profile picker, LAN pairing.
-- Switching networks in place, without restarting the app (with the current library).
-- Messenger and wallet service initialization.
-- Wallet address retrieval (`accounts_getAccounts`, filter `chat = false`).
-- Balance loading with token metadata (`wallet_getTokensForActiveNetworksMode`) and grouping by network.
-- Local RPC forwarder (`127.0.0.1:43057`) and user provider registration `stauri-rpc`.
-- Node restart when providers change (only when `wroteProviders`).
-- 5 wallet tabs (Assets / Send / Receive / Buy / Swap), token grouping, icons, cache; ENS registration.
-- Market via CoinGecko (Rust command, 60 s cache, key from `.env`).
-- Chat and contacts (list, search, send, accept requests), communities, external feeds.
-- Profile (info, editing, seed phrase, ENS, sync code).
-- Settings (languages: en/ru/zh/es, themes: maroon/light/dark/green, font size, update check).
-- Opening dApps in isolated Tauri WebView windows.
-- Dynamic network configuration via environment variables or JSON.
-
-**Goal:** to build a fully featured, lightweight, and extensible client that uses this modular architecture to deliver all the necessary Status features.
-
-## 🛠 Building from source
-
-Stauri requires a prebuilt `libstatus.so` and `libsds.so` from the Status Go repository, built **from vanilla upstream**, in the **same Nix environment**.
-
-Detailed instructions are in [docs/BUILDING.md](docs/BUILDING.md). Briefly:
+`libstatus.so` and `libsds.so` are built from vanilla upstream in Nix, then the app on
+top. Full instructions: [docs/BUILDING.md](docs/BUILDING.md).
 
 ```bash
-# 1. Build the library in Nix: pinned upstream
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout dc85256   # includes #8106 (CloseAccounts)
-
+git checkout dc85256            # includes #8106 (CloseAccounts)
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' \
   --command make statusgo-shared-library
 
-# 2. Copy into Stauri
-cp ~/ETH/github.status-go/build/bin/libstatus.so.0 \
-   ~/ETH/stauri/stauri-app/src-tauri/binaries/libstatus.so
+cp build/bin/libstatus.so.0 ~/ETH/stauri/stauri-app/src-tauri/binaries/libstatus.so
 cp /nix/store/<hash>-nim-sds-.../lib/libsds.so \
    ~/ETH/stauri/stauri-app/src-tauri/binaries/libsds.so
 
-# 3. Run
 cd ~/ETH/stauri/stauri-app
-pnpm install
-pnpm tauri dev
+pnpm install && pnpm tauri dev
+```
 
-# 4. Build AppImage
-./scripts/release.sh 0.5.0
+Releases are built with `scripts/release-*.sh` (AppImage, APK, NSIS installer), each step
+signing what it publishes.
+
+## Thanks
+
+To **Claude** (Anthropic), **DeepSeek** and **Qwen** — for the code, the reviews, the
+arguments about architecture, and the patience with a codebase that keeps growing.
