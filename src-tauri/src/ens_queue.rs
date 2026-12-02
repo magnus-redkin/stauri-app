@@ -205,6 +205,20 @@ pub fn cancel(id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// The state a request enters as soon as it is confirmed, per domain.
+///
+/// `.eth` starts with a commitment — the first transaction, and the one whose
+/// hash the dialog will show. `.stateofus.eth` has no commitment at all: it
+/// reads the price and the route first, and reporting "committing" for that
+/// phase told the user a transaction was on its way when none had been built.
+pub fn initial_state(domain: &str) -> &'static str {
+    if domain == DOMAIN_STATEFUS {
+        "checking"
+    } else {
+        "committing"
+    }
+}
+
 /// Runs a confirmed request: quote, commit, wait, register.
 ///
 /// # Errors
@@ -226,7 +240,7 @@ pub fn confirm(id: &str, account: &str, password: &str) -> AppResult<()> {
         if request.state != "awaiting" {
             return Err(AppError::config("запрос уже выполняется"));
         }
-        request.state = "committing".into();
+        request.state = initial_state(&request.domain).to_string();
         request.account = account.to_string();
         (request.name.clone(), request.years)
     };
@@ -432,6 +446,12 @@ mod tests {
             create("stauri", 1, "unknown").is_err(),
             "a domain the queue cannot register is refused, not guessed at"
         );
+    }
+
+    #[test]
+    fn a_confirmed_request_starts_in_the_state_its_domain_has() {
+        assert_eq!(initial_state(DOMAIN_ETH), "committing");
+        assert_eq!(initial_state(DOMAIN_STATEFUS), "checking");
     }
 
     #[test]
