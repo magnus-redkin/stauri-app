@@ -21,15 +21,20 @@ jobs:
     name: Frontend (check, lint, test, build)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # v7, а не v4: до v5 экшены собраны под node20, который GitHub снял
+      # с рантайма, и запуск принудительно переносится на node24 с
+      # предупреждением в каждой аннотации.
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      # Node 20 снят с поддержки; 24 — текущий LTS. Версия pnpm та же, что
+      # в packageManager в package.json.
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -66,7 +71,7 @@ jobs:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Версия — как в rust-toolchain.toml: с @stable компоненты ставятся для
       # stable, а cargo затем выбирает закреплённый 1.96.0, где rustfmt нет.
