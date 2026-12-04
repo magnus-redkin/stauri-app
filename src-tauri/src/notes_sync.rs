@@ -238,6 +238,13 @@ mod tests {
         assert_eq!(a, topic_for("0x04abcd"));
         assert_ne!(a, topic_for("0x04abce"));
         assert_eq!(a.len(), 66);
+        // Pinned on purpose: the topic is how two devices find each other with no
+        // exchange. A change here is a protocol change — old and new builds would
+        // stop seeing the same chat, and the integration test computes it in shell.
+        assert_eq!(
+            a,
+            "0x0d7de520cb10adc3b8b01af19a2ac7218f4a339e347bdf26e96a97b122948bb2"
+        );
     }
 
     #[test]

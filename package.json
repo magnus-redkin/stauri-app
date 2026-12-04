@@ -22,7 +22,8 @@
     "test:integration": "./tests/integration/contact.sh",
     "test:integration:chat": "./tests/integration/chat.sh",
     "test:integration:channel": "./tests/integration/channel.sh",
-    "test:integration:wallet": "./tests/integration/wallet.sh"
+    "test:integration:wallet": "./tests/integration/wallet.sh",
+    "test:integration:notes": "./tests/integration/notes.sh"
   },
   "license": "MPL-2.0",
   "dependencies": {
