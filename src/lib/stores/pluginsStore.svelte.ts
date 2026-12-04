@@ -60,7 +60,6 @@ export async function loadDapps(): Promise<void> {
   try {
     pluginsState.items = await invoke<DappEntry[]>('dapp_list');
     pluginsState.loaded = true;
-    void syncNotesOnce();
     void refreshUpdates();
   } catch (e) {
     pluginsState.error = formatError(e);
@@ -109,23 +108,26 @@ export async function applyUpdate(entry: DappEntry): Promise<void> {
   }
 }
 
-let notesSynced = false;
+let notesPull: Promise<void> | null = null;
 
 /**
- * Pulls the notes history once per session, and only when a Notes-capable dApp is
- * installed: the pull creates the personal community on first use, and doing that
- * for every user who merely opens the section would be an unwanted side effect.
+ * Pulls the notes history, called when a Notes-capable plugin opens.
+ *
+ * On open rather than once per session: a note written on another device reaches
+ * status-go immediately, but the local log only gains it on a pull, so a session
+ * that pulled once would keep showing stale notes until a restart. The pull also
+ * creates the personal community on first use, which is why opening the section
+ * alone does not trigger it. Concurrent opens share one request.
  */
-async function syncNotesOnce(): Promise<void> {
-  if (notesSynced) return;
-  if (!pluginsState.items.some((d) => d.permissions?.includes('notes'))) return;
-  notesSynced = true;
-  try {
-    await invoke('notes_sync_command');
-  } catch (e) {
-    notesSynced = false;
-    warn('[notes] sync failed:', e);
-  }
+function pullNotes(): Promise<void> {
+  if (notesPull) return notesPull;
+  notesPull = invoke('notes_sync_command')
+    .then(() => undefined)
+    .catch((e) => warn('[notes] sync failed:', e))
+    .finally(() => {
+      notesPull = null;
+    });
+  return notesPull;
 }
 
 /** Adds whatever the address points at: a manifest installs, a page is registered. */
@@ -158,6 +160,11 @@ export async function openDapp(entry: DappEntry): Promise<void> {
     if (entry.kind === 'external') {
       await invoke('open_dapp', { url: entry.url });
       return;
+    }
+    // Fresh notes before the plugin reads them: its first `notes.list` must see
+    // what arrived while it was closed.
+    if (entry.permissions.includes('notes')) {
+      await pullNotes();
     }
     pluginsState.frameUrl = '';
     pluginsState.frameUrl = withTheme(await invoke<string>('dapp_open', { id: entry.id }));
