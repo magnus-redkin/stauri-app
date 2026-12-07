@@ -20,13 +20,14 @@ use extism::{
     Error, Manifest as WasmManifest, Plugin, PluginBuilder, UserData, ValType, Wasm, host_fn,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tauri_plugin_dialog::DialogExt;
 use tiny_http::{Header, Method, Response, Server};
 
 /// Largest manifest accepted from the network.
@@ -1156,6 +1157,27 @@ fn build_plugin_at(
             notes_remove,
         )
         .with_function(
+            "message_targets",
+            [ValType::I64],
+            [ValType::I64],
+            UserData::new(host_state.clone()),
+            message_targets,
+        )
+        .with_function(
+            "message_send",
+            [ValType::I64],
+            [ValType::I64],
+            UserData::new(host_state.clone()),
+            message_send,
+        )
+        .with_function(
+            "note_export",
+            [ValType::I64],
+            [ValType::I64],
+            UserData::new(host_state.clone()),
+            note_export,
+        )
+        .with_function(
             "ens_quote",
             [ValType::I64],
             [ValType::I64],
@@ -1207,6 +1229,9 @@ const PERM_NOTES: &str = "notes";
 const PERM_ENS: &str = crate::ens_queue::PERMISSION;
 /// Permission to add, edit and delete notes.
 const PERM_NOTES_WRITE: &str = "notes.write";
+/// Permission to read the recipient lists and send one message. Send-only: no
+/// history is exposed to the plugin.
+const PERM_MESSAGES: &str = "messages";
 
 /// Runs a `notes.*` call on behalf of a plugin.
 ///
@@ -1239,8 +1264,27 @@ fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, 
                 title: String,
                 #[serde(default)]
                 body: String,
+                #[serde(default)]
+                tags: Vec<String>,
+                #[serde(default)]
+                color: String,
             }
             let put: Put = serde_json::from_str(payload).map_err(|e| format!("notes.put: {e}"))?;
+            // The plugin is not trusted with the shape of the log: drop empty
+            // and duplicate tags, and accept only the palette the interface
+            // knows how to show.
+            let mut tags: Vec<String> = Vec::new();
+            for raw in put.tags {
+                let tag = raw.trim();
+                if !tag.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                    tags.push(tag.to_string());
+                }
+            }
+            let color = if crate::notes::is_color(put.color.trim()) {
+                put.color.trim().to_string()
+            } else {
+                String::new()
+            };
             let edits_existing = !put.id.trim().is_empty()
                 && store
                     .records()
@@ -1266,9 +1310,11 @@ fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, 
                 lamport: store.next_lamport().map_err(|e| e.message)?,
                 device: store.device_id().map_err(|e| e.message)?,
                 ts: now_ms(),
+                tags,
+                color,
             };
             let saved = store.append(record).map_err(|e| e.message)?;
-            queue_push(saved.clone());
+            queue_push(store, saved.clone());
             serde_json::to_string(&saved).map_err(|e| e.to_string())
         }
         "remove" => {
@@ -1290,25 +1336,33 @@ fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, 
                 lamport: store.next_lamport().map_err(|e| e.message)?,
                 device: store.device_id().map_err(|e| e.message)?,
                 ts: now_ms(),
+                tags: Vec::new(),
+                color: String::new(),
             };
             let saved = store.append(record).map_err(|e| e.message)?;
-            queue_push(saved.clone());
+            queue_push(store, saved.clone());
             serde_json::to_string(&saved).map_err(|e| e.to_string())
         }
         other => Err(format!("notes: unknown op {other}")),
     }
 }
 
-/// Sends a record to the notes channel in the background.
+/// Queues a record for the notes channel and starts a flush in the background.
 ///
 /// # Remarks
-/// The note is already in the local log, so a failed send costs only time: the next
-/// push or the next pull from another device carries it. Pushing inside the host
-/// call would block the plugin on the network.
-fn queue_push(record: crate::notes::NoteRecord) {
+/// The outbox write is synchronous: the record must be durable before the host
+/// call returns, or a crash right after `notes_put` would lose the delivery even
+/// though the plugin saw success. The network part is spawned — sending inside
+/// the host call would block the plugin on connectivity. A failed flush leaves
+/// the record queued; the next write, pull or plugin open retries it.
+fn queue_push(store: &crate::notes::Store, record: crate::notes::NoteRecord) {
+    if let Err(e) = store.queue(record) {
+        tracing::warn!(error = %e.message, "notes: outbox write failed");
+        return;
+    }
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = crate::notes_sync::push(&record).await {
-            tracing::warn!(error = %e.message, "notes: push failed");
+        if let Err(e) = crate::notes_sync::flush().await {
+            tracing::warn!(error = %e.message, "notes: flush failed");
         }
     });
 }
@@ -1362,6 +1416,226 @@ host_fn!(notes_remove(user_data: HostState; input: String) -> String {
     let state = user_data.get()?;
     let snapshot = state.lock().unwrap().clone();
     notes_dispatch(&snapshot, "remove", &input).map_err(Error::msg)
+});
+
+/// Longest text a plugin may send in one message.
+const MAX_MESSAGE_CHARS: usize = 10_000;
+
+/// The lists a plugin may choose a recipient from: contacts (1:1) and community
+/// channels. Pure, so the mapping is testable without a running messenger.
+///
+/// # Remarks
+/// Blocked contacts are skipped. A chat is offered as a channel only when it
+/// belongs to a community, is not deactivated, and is a public channel or a
+/// private group: a community's categories cannot take a post.
+fn share_targets(contacts: &Value, chats: &Value) -> Value {
+    let contacts: Vec<Value> = contacts
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|contact| contact.get("blocked").and_then(Value::as_bool) != Some(true))
+        .filter_map(|contact| {
+            let id = contact
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if id.is_empty() {
+                return None;
+            }
+            let name = ["displayName", "alias", "name"]
+                .iter()
+                .find_map(|key| contact.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| short_id(id));
+            Some(json!({ "id": id, "name": name }))
+        })
+        .collect();
+
+    let mut channels: Vec<Value> = chats
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|chat| chat.get("active").and_then(Value::as_bool) != Some(false))
+        .filter_map(|chat| {
+            let community = chat
+                .get("communityId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let id = chat.get("id").and_then(Value::as_str).unwrap_or("").trim();
+            if community.is_empty() || id.is_empty() {
+                return None;
+            }
+            let chat_type = chat.get("chatType").and_then(Value::as_u64).unwrap_or(0);
+            // 2 = public channel, 3 = private group.
+            if chat_type != 2 && chat_type != 3 {
+                return None;
+            }
+            let name = chat
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| short_id(id));
+            Some(json!({ "id": id, "name": name, "community": community }))
+        })
+        .collect();
+    channels.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
+    json!({ "contacts": contacts, "channels": channels })
+}
+
+/// `0x04ab…` for a target that has no name.
+fn short_id(id: &str) -> String {
+    let head: String = id.chars().take(10).collect();
+    format!("{head}…")
+}
+
+/// The recipient lists, plain so a test can call it without a plugin.
+fn message_targets_call(state: &HostState, _input: &str) -> Result<String, String> {
+    if !state.allows(PERM_MESSAGES) {
+        return Err(format!(
+            "messages: permission {PERM_MESSAGES} is not granted to this dApp"
+        ));
+    }
+    let backend = crate::core::inprocess::backend().map_err(|e| e.message)?;
+    let contacts = backend
+        .call_rpc_blocking("wakuext_contacts", json!([]))
+        .map_err(|e| format!("message_targets: {}", e.message))?;
+    let chats = backend
+        .call_rpc_blocking("wakuext_chats", json!([]))
+        .map_err(|e| format!("message_targets: {}", e.message))?;
+    Ok(share_targets(&contacts, &chats).to_string())
+}
+
+host_fn!(message_targets(user_data: HostState; input: String) -> String {
+    let state = user_data.get()?;
+    let snapshot = state.lock().unwrap().clone();
+    message_targets_call(&snapshot, &input).map_err(Error::msg)
+});
+
+/// Sends one message to a chat the plugin named; plain for the same reason.
+fn message_send_call(state: &HostState, input: &str) -> Result<String, String> {
+    if !state.allows(PERM_MESSAGES) {
+        return Err(format!(
+            "messages: permission {PERM_MESSAGES} is not granted to this dApp"
+        ));
+    }
+    let parsed: Value = serde_json::from_str(input).map_err(|e| format!("message_send: {e}"))?;
+    let chat_id = parsed
+        .get("chatId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let community = parsed
+        .get("communityId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let text = parsed
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if chat_id.is_empty() {
+        return Err("message_send: chatId is required".into());
+    }
+    if text.is_empty() {
+        return Err("message_send: text is required".into());
+    }
+    if text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err("message_send: text is too long".into());
+    }
+    let backend = crate::core::inprocess::backend().map_err(|e| e.message)?;
+    backend
+        .call_rpc_blocking(
+            "wakuext_sendChatMessage",
+            json!([{
+                "id": "",
+                "chatId": chat_id,
+                "text": text,
+                "contentType": 1,
+                "communityId": community,
+                "responseTo": "",
+            }]),
+        )
+        .map_err(|e| format!("message_send: {}", e.message))?;
+    Ok(json!({ "ok": true }).to_string())
+}
+
+host_fn!(message_send(user_data: HostState; input: String) -> String {
+    let state = user_data.get()?;
+    let snapshot = state.lock().unwrap().clone();
+    message_send_call(&snapshot, &input).map_err(Error::msg)
+});
+
+/// Longest text a plugin may write in one export.
+const MAX_EXPORT_CHARS: usize = 20_000_000;
+
+/// Asks the user where to save an export, writes it, and remembers the folder.
+///
+/// # Remarks
+/// The text is the plugin's composition of the user's own notes; the system
+/// dialog is the consent to write a file, and the next dialog opens in the same
+/// folder. Cancelling writes nothing and returns an empty path.
+fn note_export_call(state: &HostState, input: &str) -> Result<String, String> {
+    if !state.allows(PERM_NOTES) {
+        return Err(format!(
+            "notes: permission {PERM_NOTES} is not granted to this dApp"
+        ));
+    }
+    let parsed: Value = serde_json::from_str(input).map_err(|e| format!("note_export: {e}"))?;
+    let text = parsed.get("text").and_then(Value::as_str).unwrap_or("");
+    if text.is_empty() {
+        return Err("note_export: text is required".into());
+    }
+    if text.chars().count() > MAX_EXPORT_CHARS {
+        return Err("note_export: text is too long".into());
+    }
+    let name = parsed
+        .get("suggestedName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("notes.md");
+    let app = crate::app_handle().ok_or("note_export: the application is not ready")?;
+    let store = state
+        .notes
+        .as_ref()
+        .ok_or("note_export: store is unavailable")?;
+    let mut dialog = app.dialog().file().set_file_name(name);
+    if let Ok(Some(last)) = store.export_dir() {
+        dialog = dialog.set_directory(last);
+    }
+    let Some(chosen) = dialog.blocking_save_file() else {
+        return Ok(json!({ "path": "" }).to_string());
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|e| format!("note_export: {e}"))?;
+    std::fs::write(&path, text).map_err(|e| format!("note_export: {}: {e}", path.display()))?;
+    if let Some(parent) = path.parent()
+        && let Err(e) = store.set_export_dir(parent)
+    {
+        tracing::warn!(error = %e.message, "notes: cannot remember the export folder");
+    }
+    Ok(json!({ "path": path.display().to_string() }).to_string())
+}
+
+host_fn!(note_export(user_data: HostState; input: String) -> String {
+    let state = user_data.get()?;
+    let snapshot = state.lock().unwrap().clone();
+    note_export_call(&snapshot, &input).map_err(Error::msg)
 });
 
 host_fn!(ens_quote(user_data: HostState; input: String) -> String {
@@ -1665,7 +1939,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let state = host_state(&dir, &["notes", "notes.write"]);
 
-        let added = notes_dispatch(&state, "put", r#"{"title":"milk","body":"2 l"}"#).unwrap();
+        let added = notes_dispatch(
+            &state,
+            "put",
+            r#"{"title":"milk","body":"2 l","tags":[" Food ","food",""],"color":"green"}"#,
+        )
+        .unwrap();
         let id = serde_json::from_str::<serde_json::Value>(&added).unwrap()["id"]
             .as_str()
             .unwrap()
@@ -1676,6 +1955,8 @@ mod tests {
             serde_json::from_str(&notes_dispatch(&state, "list", "").unwrap()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].title, "milk");
+        assert_eq!(listed[0].tags, vec!["Food"]);
+        assert_eq!(listed[0].color, "green");
 
         let edited = notes_dispatch(
             &state,
@@ -1693,6 +1974,85 @@ mod tests {
             serde_json::from_str(&notes_dispatch(&state, "list", "").unwrap()).unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].deleted);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_palette_is_accepted_for_a_note_colour() {
+        let dir = std::env::temp_dir().join(format!("stauri-notes-colour-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = host_state(&dir, &["notes", "notes.write"]);
+        let put = notes_dispatch(
+            &state,
+            "put",
+            r#"{"title":"bogus","body":"","color":"chartreuse"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&put).unwrap()["color"],
+            ""
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn share_targets_skip_blocked_contacts_and_non_channels() {
+        let contacts = json!([
+            {"id": "0xaaa", "displayName": "Alice"},
+            {"id": "0xbbb", "alias": "Bob", "blocked": true},
+            {"id": "0xccc", "name": ""},
+        ]);
+        let chats = json!([
+            {"id": "0xchan1", "name": "general", "communityId": "0xcomm", "chatType": 2, "active": true},
+            {"id": "0xchan2", "name": "old", "communityId": "0xcomm", "chatType": 2, "active": false},
+            {"id": "0xdm", "name": "DM", "chatType": 1},
+            {"id": "0xcat", "name": "Category", "communityId": "0xcomm", "chatType": 6},
+        ]);
+        let targets = share_targets(&contacts, &chats);
+        let contacts = targets["contacts"].as_array().unwrap();
+        assert_eq!(contacts.len(), 2);
+        assert_eq!(contacts[0]["name"], "Alice");
+        assert_eq!(contacts[1]["name"], "0xccc…");
+        let channels = targets["channels"].as_array().unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0]["name"], "general");
+        assert_eq!(channels[0]["community"], "0xcomm");
+    }
+
+    #[test]
+    fn message_functions_are_refused_without_the_permission() {
+        let dir = std::env::temp_dir().join(format!("stauri-msg-perm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = host_state(&dir, &["notes"]);
+        let err = message_targets_call(&state, "").unwrap_err();
+        assert!(err.contains("permission messages"), "{err}");
+        let err = message_send_call(&state, r#"{"chatId":"0x1","text":"hi"}"#).unwrap_err();
+        assert!(err.contains("permission messages"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn message_send_validates_its_input() {
+        let dir = std::env::temp_dir().join(format!("stauri-msg-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = host_state(&dir, &["messages"]);
+        let err = message_send_call(&state, r#"{"text":"hi"}"#).unwrap_err();
+        assert!(err.contains("chatId is required"), "{err}");
+        let err = message_send_call(&state, r#"{"chatId":"0x1","text":"  "}"#).unwrap_err();
+        assert!(err.contains("text is required"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn note_export_validates_its_input() {
+        let dir = std::env::temp_dir().join(format!("stauri-export-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = host_state(&dir, &["notes"]);
+        let err = note_export_call(&state, "{}").unwrap_err();
+        assert!(err.contains("text is required"), "{err}");
+        let no_permission = host_state(&dir, &[]);
+        let err = note_export_call(&no_permission, r#"{"text":"x"}"#).unwrap_err();
+        assert!(err.contains("permission notes"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

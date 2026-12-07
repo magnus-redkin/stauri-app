@@ -201,7 +201,7 @@
           class="flex-1 w-full border-0 bg-background"
           src={pluginsState.frameUrl}
           title={pluginsState.selected.name}
-          sandbox="allow-scripts allow-forms allow-same-origin"
+          sandbox="allow-scripts allow-forms allow-same-origin allow-downloads"
           onload={() => frameEl && sendTheme(frameEl)}
         ></iframe>
       {:else}

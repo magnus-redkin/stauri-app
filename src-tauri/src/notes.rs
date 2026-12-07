@@ -16,15 +16,31 @@
 //! wins. `delete` is a tombstone: the note disappears and can never come back
 //! from an older record. The rule is total and order-independent, so every device
 //! converges to the same state whatever order the records arrive in.
+//!
+//! Delivery is at-least-once. A record that should travel is first written to
+//! the outbox (`<data>/notes/outbox.json`) and leaves it only once the channel
+//! accepted it. A failed send is therefore not lost: the next write, the next
+//! pull or the next open of the plugin retries it. The channel may see a record
+//! twice, which the merge rule absorbs.
 
 use crate::appdirs;
 use crate::core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// Current format version. A record with another version is ignored rather than
-/// merged: a newer device may know fields this one cannot interpret.
-pub const FORMAT_VERSION: u32 = 1;
+/// Current format version. Version 2 adds the optional organisation fields
+/// (`tags`, `color`); version 1 records are still merged, so a log written
+/// before them does not disappear.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// Colour labels a note may carry. Empty means none. The list is fixed so the
+/// interface can render a small palette instead of trusting any string.
+pub const COLORS: [&str; 7] = ["", "red", "orange", "yellow", "green", "blue", "purple"];
+
+/// Whether `value` is one of [`COLORS`].
+pub fn is_color(value: &str) -> bool {
+    COLORS.contains(&value)
+}
 
 /// Ops a record may carry.
 pub const OP_ADD: &str = "add";
@@ -52,6 +68,12 @@ pub struct NoteRecord {
     /// Wall clock, milliseconds. For display and sorting only, never for merging.
     #[serde(default)]
     pub ts: u64,
+    /// Free-form tags, already normalised by the writer (trimmed, no duplicates).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// One of [`COLORS`], or empty.
+    #[serde(default)]
+    pub color: String,
 }
 
 impl NoteRecord {
@@ -61,7 +83,9 @@ impl NoteRecord {
     /// Unknown ops are rejected as well: an op this build cannot interpret must
     /// not silently become an edit.
     pub fn is_supported(&self) -> bool {
-        self.v == FORMAT_VERSION
+        // Version 1 is a prefix of version 2: the organisation fields are simply
+        // absent there, so an older log still merges.
+        (self.v == 1 || self.v == FORMAT_VERSION)
             && !self.id.trim().is_empty()
             && matches!(self.op.as_str(), OP_ADD | OP_UPDATE | OP_DELETE)
     }
@@ -77,6 +101,10 @@ pub struct Note {
     pub updated_at: u64,
     /// True when the winning record is a tombstone; such notes are not listed.
     pub deleted: bool,
+    /// Tags from the winning record.
+    pub tags: Vec<String>,
+    /// Colour label from the winning record.
+    pub color: String,
 }
 
 /// Projects records into notes, newest first.
@@ -105,6 +133,8 @@ pub fn merge(records: &[NoteRecord]) -> Vec<Note> {
             body: record.body.clone(),
             updated_at: record.ts,
             deleted: record.op == OP_DELETE,
+            tags: record.tags.clone(),
+            color: record.color.clone(),
         })
         .collect();
     notes.sort_by(|a, b| {
@@ -115,10 +145,23 @@ pub fn merge(records: &[NoteRecord]) -> Vec<Note> {
     notes
 }
 
-/// The local log: `<data>/notes/log.json`, plus the installation id.
+/// The local log: `<data>/notes/log.json`, plus the outbox and the installation id.
 #[derive(Debug, Clone)]
 pub struct Store {
     dir: PathBuf,
+}
+
+/// Serialises every read-modify-write of the log and the outbox.
+///
+/// Host functions and the sync task run on different threads; without this, two
+/// appends (or an append and a settle) could each read the file, add their change
+/// and overwrite the other's. The lock is held only across small file
+/// operations, never across an `await`.
+static STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn store_lock() -> std::sync::MutexGuard<'static, ()> {
+    // A panic elsewhere must not make notes permanently unwritable.
+    STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Store {
@@ -144,6 +187,10 @@ impl Store {
 
     fn log_path(&self) -> PathBuf {
         self.dir.join("log.json")
+    }
+
+    fn outbox_path(&self) -> PathBuf {
+        self.dir.join("outbox.json")
     }
 
     fn device_path(&self) -> PathBuf {
@@ -190,6 +237,7 @@ impl Store {
     /// # Errors
     /// `Io` when the log cannot be written.
     pub fn append(&self, record: NoteRecord) -> AppResult<NoteRecord> {
+        let _guard = store_lock();
         let mut records = self.records()?;
         records.push(record.clone());
         self.write(&records)?;
@@ -200,13 +248,82 @@ impl Store {
     ///
     /// # Errors
     /// `Io` when the log cannot be written.
-    ///
-    /// Not called yet: the transport that feeds incoming records is the next step.
-    #[allow(dead_code)]
     pub fn append_all(&self, incoming: Vec<NoteRecord>) -> AppResult<()> {
+        let _guard = store_lock();
         let mut records = self.records()?;
         records.extend(incoming);
         self.write(&records)
+    }
+
+    /// Records that should travel to the channel but have not been accepted yet,
+    /// oldest first.
+    ///
+    /// # Errors
+    /// `Io` when the file exists but cannot be read; a missing file is an empty
+    /// outbox.
+    pub fn pending(&self) -> AppResult<Vec<NoteRecord>> {
+        let _guard = store_lock();
+        self.read_outbox()
+    }
+
+    /// Adds a record to the outbox before any send is attempted.
+    ///
+    /// # Errors
+    /// `Io` when the outbox cannot be written.
+    ///
+    /// # Remarks
+    /// Queueing an already queued `(id, lamport, device)` keeps one copy: a retry
+    /// must not grow the file.
+    pub fn queue(&self, record: NoteRecord) -> AppResult<()> {
+        let _guard = store_lock();
+        let mut pending = self.read_outbox()?;
+        let identity = identity_of(&record);
+        if pending.iter().any(|r| identity_of(r) == identity) {
+            return Ok(());
+        }
+        pending.push(record);
+        self.write_outbox(&pending)
+    }
+
+    /// Removes records the channel has accepted, keeping the rest in order.
+    ///
+    /// # Errors
+    /// `Io` when the outbox cannot be written.
+    pub fn settle(&self, sent: &[NoteRecord]) -> AppResult<()> {
+        let _guard = store_lock();
+        let sent: std::collections::HashSet<_> = sent.iter().map(identity_of).collect();
+        let pending: Vec<NoteRecord> = self
+            .read_outbox()?
+            .into_iter()
+            .filter(|r| !sent.contains(&identity_of(r)))
+            .collect();
+        self.write_outbox(&pending)
+    }
+
+    /// Where the user last saved an export, if anywhere.
+    ///
+    /// # Errors
+    /// `Io` when the file exists but cannot be read.
+    pub fn export_dir(&self) -> AppResult<Option<PathBuf>> {
+        let path = self.dir.join("export-dir");
+        match std::fs::read_to_string(&path) {
+            Ok(text) if !text.trim().is_empty() => Ok(Some(PathBuf::from(text.trim()))),
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(AppError::io(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    /// Remembers the folder of the last export, so the dialog opens there next
+    /// time.
+    ///
+    /// # Errors
+    /// `Io` when the file cannot be written.
+    pub fn set_export_dir(&self, dir: &Path) -> AppResult<()> {
+        let _guard = store_lock();
+        let path = self.dir.join("export-dir");
+        std::fs::write(&path, dir.display().to_string())
+            .map_err(|e| AppError::io(format!("{}: {e}", path.display())))
     }
 
     /// Next logical clock: one past the greatest record in the log.
@@ -225,16 +342,43 @@ impl Store {
         Ok(merge(&self.records()?))
     }
 
+    fn read_outbox(&self) -> AppResult<Vec<NoteRecord>> {
+        match std::fs::read(self.outbox_path()) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| AppError::io(format!("notes outbox: {e}"))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(AppError::io(format!("notes outbox: {e}"))),
+        }
+    }
+
     fn write(&self, records: &[NoteRecord]) -> AppResult<()> {
-        let path = self.log_path();
-        let staging = self.dir.join("log.json.tmp");
+        self.write_path(&self.log_path(), records)
+    }
+
+    fn write_outbox(&self, records: &[NoteRecord]) -> AppResult<()> {
+        self.write_path(&self.outbox_path(), records)
+    }
+
+    /// Writes a record list to `path` atomically: the reader sees the old file or
+    /// the new one, never a half-written mix.
+    fn write_path(&self, path: &Path, records: &[NoteRecord]) -> AppResult<()> {
+        let staging = path.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(records)
-            .map_err(|e| AppError::internal(format!("notes log: {e}")))?;
+            .map_err(|e| AppError::internal(format!("{}: {e}", path.display())))?;
         std::fs::write(&staging, bytes)
             .map_err(|e| AppError::io(format!("{}: {e}", staging.display())))?;
-        std::fs::rename(&staging, &path)
+        std::fs::rename(&staging, path)
             .map_err(|e| AppError::io(format!("{}: {e}", path.display())))
     }
+}
+
+/// What makes two deliveries of one change the same record.
+///
+/// # Remarks
+/// The same triple `pull` uses to skip a repeat: the channel may carry a record
+/// more than once, and the outbox may send it again after a crash.
+fn identity_of(record: &NoteRecord) -> (String, u64, String) {
+    (record.id.clone(), record.lamport, record.device.clone())
 }
 
 /// A fresh note id: 16 random bytes as hex.
@@ -267,9 +411,6 @@ fn random_hex(n: usize) -> String {
 ///
 /// # Errors
 /// `Config` when the payload is not a JSON object with the required fields.
-///
-/// Not called yet: the transport that reads records off the channel is next.
-#[allow(dead_code)]
 pub fn parse_record(payload: &str) -> AppResult<NoteRecord> {
     let record: NoteRecord = serde_json::from_str(payload)
         .map_err(|e| AppError::config(format!("notes record: {e}")))?;
@@ -293,6 +434,8 @@ mod tests {
             lamport,
             device: device.into(),
             ts: lamport * 1000,
+            tags: Vec::new(),
+            color: String::new(),
         }
     }
 
@@ -335,9 +478,32 @@ mod tests {
     }
 
     #[test]
+    fn metadata_comes_from_the_winning_record() {
+        let mut first = rec("a", OP_ADD, 1, "d1", "text");
+        first.tags = vec!["old".into()];
+        first.color = "red".into();
+        let mut second = rec("a", OP_UPDATE, 2, "d1", "text");
+        second.tags = vec!["new".into(), "work".into()];
+        second.color = "blue".into();
+        let notes = merge(&[second, first]);
+        assert_eq!(notes[0].tags, vec!["new", "work"]);
+        assert_eq!(notes[0].color, "blue");
+    }
+
+    #[test]
+    fn a_version_one_record_still_merges() {
+        let mut old = rec("a", OP_ADD, 1, "d1", "from v1");
+        old.v = 1;
+        let notes = merge(&[old]);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].title, "from v1");
+        assert!(notes[0].tags.is_empty());
+    }
+
+    #[test]
     fn unknown_versions_and_ops_are_ignored() {
         let mut future = rec("a", OP_UPDATE, 9, "d1", "from the future");
-        future.v = 2;
+        future.v = 3;
         let mut bogus = rec("b", "rename", 9, "d1", "bogus");
         bogus.op = "rename".into();
         let notes = merge(&[rec("a", OP_ADD, 1, "d1", "known"), future, bogus]);
@@ -361,6 +527,74 @@ mod tests {
         let notes = store.notes().unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].title, "buy milk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_store(tag: &str) -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("stauri-notes-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (Store::at(dir.clone()), dir)
+    }
+
+    #[test]
+    fn a_queued_record_waits_until_it_is_settled() {
+        let (store, dir) = temp_store("outbox");
+        let record = rec("n1", OP_ADD, 1, "d1", "milk");
+        store.queue(record.clone()).unwrap();
+        assert_eq!(store.pending().unwrap(), vec![record.clone()]);
+        // The outbox is not the log: nothing was merged into it.
+        assert!(store.records().unwrap().is_empty());
+        store.settle(&[record]).unwrap();
+        assert!(store.pending().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settling_keeps_what_was_not_sent_and_the_order() {
+        let (store, dir) = temp_store("outbox-partial");
+        let first = rec("n1", OP_ADD, 1, "d1", "first");
+        let second = rec("n2", OP_ADD, 2, "d1", "second");
+        store.queue(first.clone()).unwrap();
+        store.queue(second.clone()).unwrap();
+        assert_eq!(
+            store.pending().unwrap(),
+            vec![first.clone(), second.clone()]
+        );
+        store.settle(&[first]).unwrap();
+        assert_eq!(store.pending().unwrap(), vec![second]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queueing_the_same_record_twice_keeps_one_copy() {
+        let (store, dir) = temp_store("outbox-duplicate");
+        let record = rec("n1", OP_ADD, 1, "d1", "milk");
+        store.queue(record.clone()).unwrap();
+        store.queue(record.clone()).unwrap();
+        assert_eq!(store.pending().unwrap(), vec![record]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_outbox_survives_a_reopen() {
+        let (store, dir) = temp_store("outbox-reopen");
+        let record = rec("n1", OP_ADD, 1, "d1", "milk");
+        store.queue(record.clone()).unwrap();
+        let reopened = Store::at(&dir);
+        assert_eq!(reopened.pending().unwrap(), vec![record]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_export_folder_is_remembered() {
+        let (store, dir) = temp_store("export-dir");
+        assert!(store.export_dir().unwrap().is_none());
+        store.set_export_dir(Path::new("/tmp/exports")).unwrap();
+        assert_eq!(
+            store.export_dir().unwrap(),
+            Some(PathBuf::from("/tmp/exports"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

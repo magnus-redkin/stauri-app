@@ -17,6 +17,15 @@
 
 use tauri::Manager;
 
+/// The application handle for code that runs outside a Tauri command, such as a
+/// dApp host function. Set once in `setup`.
+static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// The application handle, once `setup` has run.
+pub fn app_handle() -> Option<&'static tauri::AppHandle> {
+    APP_HANDLE.get()
+}
+
 /// Fits the main window to the current monitor.
 ///
 /// The configured 1200×900 is larger than the work area of a 1280×800 VM display.
@@ -100,10 +109,16 @@ pub fn run() {
         // Открытие внешних ссылок на Android: на десктопе это делает `open::that`
         // в `opener.rs`, а у мобильной платформы обработчик — только через Intent.
         .plugin(tauri_plugin_opener::init())
+        // Native file dialogs, used only from Rust: the notes export opens the
+        // system save dialog. No frontend permission is granted for it.
+        .plugin(tauri_plugin_dialog::init())
         // The one command a foreign dApp window may call: `wallet_request`.
         // Granted per window and per origin at runtime in `dapp::open_dapp`.
         .plugin(wallet_provider::plugin())
         .setup(|app| {
+            // Host functions run outside commands and still need the handle for
+            // dialogs.
+            APP_HANDLE.set(app.handle().clone()).ok();
             // Directories from Tauri: on Android `dirs::config_dir()` and
             // `dirs::data_local_dir()` do not work. `STAURI_CONFIG_DIR` and
             // `STAURI_DATA_DIR` take priority; see `appdirs`.

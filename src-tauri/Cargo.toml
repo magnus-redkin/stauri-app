@@ -47,6 +47,9 @@ tauri-plugin-updater = "2"
 # Открытие ссылок системным обработчиком на Android: `open::that` мобильные
 # платформы не поддерживает, а Android-часть плагина запускает Intent.
 tauri-plugin-opener = "2"
+# Native save/open dialogs. Used from Rust only (the notes export): the plugin's
+# frontend commands stay ungranted in capabilities.
+tauri-plugin-dialog = "2"
 
 # Разбор ссылок-приглашений Status (src/invite.rs).
 #

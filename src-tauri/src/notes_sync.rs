@@ -11,13 +11,19 @@
 //!    channel, which status-go encrypts and the store nodes keep for a late
 //!    device.
 //!
-//! Pull reads both histories and merges new records into the local log; push
-//! appends one record to the channel. The merge rule lives in [`crate::notes`],
-//! so an idempotent re-delivery of the same record changes nothing.
+//! Pull reads both histories and merges new records into the local log; flush
+//! sends whatever the outbox holds, oldest first, and forgets a record only once
+//! the channel accepted it. The merge rule lives in [`crate::notes`], so a
+//! re-delivery of the same record — a crash between send and settle, a retry
+//! after a failed send — changes nothing.
 
 use crate::core::error::{AppError, AppResult};
 use crate::notes::{NoteRecord, Store};
 use serde_json::{Value, json};
+
+/// One flush at a time: two concurrent attempts would send the same queued
+/// records twice.
+static FLUSH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Prefix of the pointer message that carries the community id.
 const POINTER_PREFIX: &str = "notes-community:";
@@ -172,16 +178,7 @@ async fn channel_id(community_id: &str) -> AppResult<String> {
 }
 
 /// Appends one record to the notes channel.
-///
-/// # Errors
-/// `Backend` when the messenger is not running; `Internal` when the chain cannot be
-/// resolved. Failures are the caller's to log: the note is already in the local
-/// log, and the next push or the next device will carry it.
-pub async fn push(record: &NoteRecord) -> AppResult<()> {
-    let key = public_key().await?;
-    let topic = topic_for(&key);
-    let community = ensure_community(&topic).await?;
-    let chat = channel_id(&community).await?;
+async fn send_record(chat: &str, community: &str, record: &NoteRecord) -> AppResult<()> {
     let text = serde_json::to_string(record)
         .map_err(|e| AppError::internal(format!("notes: record: {e}")))?;
     rpc(
@@ -197,6 +194,61 @@ pub async fn push(record: &NoteRecord) -> AppResult<()> {
     )
     .await?;
     Ok(())
+}
+
+/// Sends the outbox, oldest first.
+///
+/// Returns how many records the channel accepted. A failed record and everything
+/// queued after it stay in the outbox for the next attempt; the ones already
+/// accepted are settled even when the chain breaks midway.
+///
+/// # Errors
+/// `Backend` when the messenger is not running; `Io` when the outbox cannot be
+/// read or written; `Internal` when the chain cannot be resolved.
+///
+/// # Remarks
+/// At-least-once: a record sent just before a crash is sent again next time, and
+/// the merge rule makes the repeat harmless.
+pub(crate) async fn flush_store(store: &Store) -> AppResult<usize> {
+    let _guard = FLUSH.lock().await;
+    let pending = store.pending()?;
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    let key = public_key().await?;
+    let topic = topic_for(&key);
+    let community = ensure_community(&topic).await?;
+    let chat = channel_id(&community).await?;
+
+    let mut sent = Vec::new();
+    let mut failure = None;
+    for record in pending {
+        match send_record(&chat, &community, &record).await {
+            Ok(()) => sent.push(record),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+    }
+    let count = sent.len();
+    if count > 0 {
+        store.settle(&sent)?;
+    }
+    tracing::info!(sent = count, "notes: flushed");
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(count),
+    }
+}
+
+/// Sends the outbox with the application's store.
+///
+/// # Errors
+/// As [`flush_store`].
+pub async fn flush() -> AppResult<usize> {
+    let store = Store::open()?;
+    flush_store(&store).await
 }
 
 /// Pulls the channel history and merges new records into the local log.
@@ -269,21 +321,42 @@ mod tests {
             json!({"text": "notes-community:0x02aa"}),
             json!({"text": r#"{"v":1,"op":"add","id":"n1","title":"t","body":"b","lamport":1,"device":"d1","ts":5}"#}),
             json!({"text": "just a message"}),
-            json!({"text": r#"{"v":2,"op":"add","id":"n2","lamport":1,"device":"d1"}"#}),
+            json!({"text": r#"{"v":3,"op":"add","id":"n2","lamport":1,"device":"d1"}"#}),
             json!({"contentType": 11}),
         ];
         let records = records_in(&messages);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].id, "n1");
     }
+
+    #[tokio::test]
+    async fn an_empty_outbox_touches_nothing() {
+        let dir = std::env::temp_dir().join(format!("stauri-notes-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::at(&dir);
+        // No profile, no messenger: an empty outbox must not try to reach either.
+        assert_eq!(flush_store(&store).await.unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
-/// Pulls the notes history. Called when the dApps section opens.
+/// Delivers what the outbox holds, then pulls the history. Called when a
+/// Notes-capable plugin opens.
 ///
 /// # Errors
-/// `Backend` when the messenger is not running; `Io` when the log cannot be written.
+/// `Backend` when the messenger is not running; `Io` when a file cannot be written.
+///
+/// # Remarks
+/// A failed flush is logged rather than returned: the records stay queued, and
+/// the pull half is still worth attempting. The flush comes first so a note
+/// written while the network was down reaches the channel before this device
+/// reads it back from there.
 #[tauri::command]
 pub async fn notes_sync_command() -> AppResult<SyncReport> {
     let store = Store::open()?;
+    if let Err(e) = flush_store(&store).await {
+        tracing::warn!(error = %e.message, "notes: flush failed");
+    }
     pull(&store).await
 }
