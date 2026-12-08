@@ -7,6 +7,7 @@
   import { formatMessageText } from '$lib/utils/user';
   import { formatError } from '$lib/utils/errors';
   import { error } from '$lib/utils/log';
+  import { autoGrow } from '$lib/utils/autoGrow';
 
   /**
    * The post this screen is open for, plus its replies.
@@ -86,15 +87,22 @@
   </ScrollArea>
 
   {#if canWrite}
-    <div class="p-4 border-t border-border flex gap-2">
-      <input
+    <div class="p-4 border-t border-border flex items-end gap-2">
+      <textarea
         bind:value={text}
+        use:autoGrow={text}
+        rows="1"
         placeholder={i18n.t('Write a comment...')}
- onkeydown={(e) => { if (e.key === 'Enter') send(); }}
- class="flex-1 px-3 py-2 border border-input rounded-md bg-background text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-      />
+        onkeydown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        class="flex-1 resize-none px-3 py-2 border border-input rounded-md bg-background text-foreground text-sm leading-5 focus:outline-none focus:ring-2 focus:ring-ring"
+      ></textarea>
       <button onclick={send} disabled={isSending} class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium disabled:opacity-50">
- {i18n.t('Send')}
+        {i18n.t('Send')}
       </button>
     </div>
   {/if}

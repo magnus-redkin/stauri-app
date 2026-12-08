@@ -18,6 +18,7 @@
   import { formatError } from '$lib/utils/errors';
   import { debug, error } from '$lib/utils/log';
   import { stickToBottom, type StickToBottom } from '$lib/utils/stickToBottom';
+  import { autoGrow } from '$lib/utils/autoGrow';
   import { invoke } from '@tauri-apps/api/core';
   import {
     pendingJoinRequests,
@@ -1009,15 +1010,25 @@
         whenever writing is allowed at all.
       -->
       {#if canWrite && !openPostId}
-        <div class="shrink-0 p-4 border-t border-border flex gap-2">
-          <input
+        <!--
+          A textarea that grows with the text (`autoGrow`), up to eight lines, then
+          scrolls. Enter sends; Shift+Enter breaks the line. While an IME is
+          composing, Enter confirms the composition and must not send.
+        -->
+        <div class="shrink-0 p-4 border-t border-border flex items-end gap-2">
+          <textarea
             bind:value={inputText}
+            use:autoGrow={inputText}
+            rows="1"
             placeholder={i18n.t('Type a message...')}
             onkeydown={(e) => {
-if (e.key === 'Enter') send();
-     }}
-            class="flex-1 px-3 py-2 border border-input rounded-md bg-background text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-          />
+              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            class="flex-1 resize-none px-3 py-2 border border-input rounded-md bg-background text-foreground text-sm leading-5 focus:outline-none focus:ring-2 focus:ring-ring"
+          ></textarea>
           <button onclick={send} class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium">
             {i18n.t('Send')}
           </button>
