@@ -17,6 +17,7 @@
   import { formatMessageText, getDisplayName, samePublicKey } from '$lib/utils/user';
   import { formatError } from '$lib/utils/errors';
   import { debug, error } from '$lib/utils/log';
+  import { stickToBottom, type StickToBottom } from '$lib/utils/stickToBottom';
   import { invoke } from '@tauri-apps/api/core';
   import {
     pendingJoinRequests,
@@ -40,6 +41,49 @@
     messages = [...list].sort(byTime);
   }
 
+  /**
+   * Id of the chat whose history this screen shows, or `null` when it shows none.
+   *
+   * @remarks
+   * The effects below depend on this string, not on `chatsState.selected`. The
+   * selected chat is a copy of a list row and is replaced with a fresh object
+   * whenever a contact update arrives (see `applyContacts`) — the id stays the
+   * same. Depending on the object reloaded the whole history on every such
+   * update: the feed blanked, showed the loader and jumped. A `$derived` that
+   * yields the same string does not re-run its dependents.
+   */
+  const feedChatId = $derived.by(() => {
+    const chat = chatsState.selected;
+    if (!chat || chat.isPendingRequest || chat.type === 'external' || !statusState.backendRunning) {
+      return null;
+    }
+    return chat.id;
+  });
+
+  /**
+   * Applies a fresh fetch of the open chat without clearing the feed first.
+   *
+   * @param list - Messages as the node returns them, newest first.
+   * @param always - Replace even when nothing new arrived at the end (a signal
+   *   may carry an edit or an accepted request, which keep the count and the
+   *   newest id).
+   * @returns Whether a new message arrived at the end.
+   * @remarks
+   * The comparison runs on the sorted list. The node returns newest first, the
+   * feed is oldest first; comparing the feed's last item with the reply's last
+   * item compared the newest with the oldest message, saw a change on every poll
+   * and replaced the feed every ten seconds.
+   */
+  function applyFetched(list: any[], always: boolean): boolean {
+    const next = [...list].sort(byTime);
+    const newestNow = messages[messages.length - 1]?.id;
+    const newestNext = next[next.length - 1]?.id;
+    const arrived = newestNow !== newestNext;
+    if (always || arrived || next.length !== messages.length) messages = next;
+    if (arrived) noteIncoming();
+    return arrived;
+  }
+
   /** System events hidden in a direct chat: the request is already shown as a card. */
   const HIDDEN_CONTENT = new Set([15, 16]); // MUTUAL_EVENT_SENT, MUTUAL_EVENT_ACCEPTED
   const CONTACT_REQUEST = 11;
@@ -49,9 +93,45 @@
     messages.filter((m) => !HIDDEN_CONTENT.has(Number(m.contentType)))
   );
 
-  /** Scrolls to the end of the feed, used on open and on new messages. */
+  /** Viewport of the message history; bound from ScrollArea. */
+  let viewport = $state<HTMLElement | null>(null);
+  let stick: StickToBottom | null = null;
+  /** New messages arrived while the user was reading above the end. */
+  let hasUnseen = $state(false);
+
+  /**
+   * Keeps the history pinned to its end while the user is there.
+   *
+   * @remarks
+   * Scrolling once after the messages are set lands short: avatars and long text
+   * lay out afterwards and push the last message below the edge. `stickToBottom`
+   * follows every growth of the content while the feed is pinned, and stops when
+   * the user scrolls up to read.
+   */
+  $effect(() => {
+    const el = viewport;
+    if (!el) return;
+    const s = stickToBottom(el, {
+      onPinnedChange: (pinned) => {
+        if (pinned) hasUnseen = false;
+      },
+    });
+    stick = s;
+    return () => {
+      s.destroy();
+      if (stick === s) stick = null;
+    };
+  });
+
+  /** Goes to the end of the feed and follows it: chat opened, own message sent. */
   function scrollToEnd() {
-    queueMicrotask(() => document.getElementById('chat-end')?.scrollIntoView({ block: 'end' }));
+    hasUnseen = false;
+    stick?.pin();
+  }
+
+  /** A message arrived from the network: followed if pinned, flagged otherwise. */
+  function noteIncoming() {
+    if (stick && !stick.pinned) hasUnseen = true;
   }
   let inputText = $state('');
 
@@ -69,17 +149,23 @@
    * They are reloaded when the chat changes; a failure yields an empty list (see
    * akk.ts).
    */
-  $effect(() => {
+  /** Community whose join requests the user may decide, or `null`. A string, for the reason given at {@link feedChatId}. */
+  const managedCommunityId = $derived.by(() => {
     const chat = chatsState.selected;
-    if (!chat || chat.type !== 'community' || !chat.communityId || !statusState.backendRunning) {
+    if (!chat || chat.type !== 'community' || !chat.communityId || !statusState.backendRunning) return null;
+    const canManage = chatsState.communities.find((c) => c.id === chat.communityId)?.canManageUsers;
+    return canManage ? chat.communityId : null;
+  });
+
+  $effect(() => {
+    const id = managedCommunityId;
+    if (!id) {
       joinRequests = [];
       return;
     }
-    if (!chatsState.communities.find((c) => c.id === chat.communityId)?.canManageUsers) {
-      joinRequests = [];
-      return;
-    }
-    pendingJoinRequests(chat.communityId).then((list) => (joinRequests = list));
+    pendingJoinRequests(id).then((list) => {
+      if (managedCommunityId === id) joinRequests = list;
+    });
   });
 
   /**
@@ -374,47 +460,56 @@
    * @remarks
    * A message that arrived before the chat was opened, or before the list poll
    * noticed it, would otherwise never reach this screen: there is no poll baseline
-   * to compare against here. Requesting a single chat is cheap.
+   * to compare against here. Requesting a single chat is cheap. The feed is
+   * replaced only when something changed, and never cleared first.
    */
   $effect(() => {
-    const chat = chatsState.selected;
-    if (!chat || chat.isPendingRequest || chat.type === 'external' || !statusState.backendRunning) return;
-    const reload = () =>
-      untrack(() => {
-        getChatMessages(chat.id)
-          .then((res) => {
-            const next = res.messages;
-            const lastNow = messages[messages.length - 1]?.id;
-            const lastNext = next[next.length - 1]?.id;
-            if (next.length !== messages.length || lastNow !== lastNext) {
-              scenarioLog('reply-sync', 'poll-reloaded', { chat: short(chat.id), before: messages.length, after: next.length });
-              setMessages(next);
-              scrollToEnd();
-            }
-          })
-          .catch(() => {});
-      });
-    const id = setInterval(reload, 10_000);
-    return () => clearInterval(id);
+    const id = feedChatId;
+    if (!id) return;
+    const reload = () => {
+      getChatMessages(id)
+        .then((res) => {
+          if (feedChatId !== id) return;
+          const before = messages.length;
+          if (applyFetched(res.messages, false)) {
+            scenarioLog('reply-sync', 'poll-reloaded', { chat: short(id), before, after: res.messages.length });
+          }
+        })
+        .catch(() => {});
+    };
+    const timer = setInterval(reload, 10_000);
+    return () => clearInterval(timer);
   });
 
+  /**
+   * Loads the history when another chat opens.
+   *
+   * @remarks
+   * Runs only when the id changes (see {@link feedChatId}); this is the one place
+   * that clears the feed and shows the loader. A reply that arrives after the
+   * user switched to another chat is dropped.
+   */
   $effect(() => {
-    const chat = chatsState.selected;
-    if (!chat || chat.isPendingRequest || chat.type === 'external' || !statusState.backendRunning) {
-      messages = [];
+    const id = feedChatId;
+    messages = [];
+    hasUnseen = false;
+    if (!id) {
+      isLoading = false;
       return;
     }
     isLoading = true;
-    messages = [];
 
-    getChatMessages(chat.id)
-      .then(res => {
+    getChatMessages(id)
+      .then((res) => {
+        if (feedChatId !== id) return;
         setMessages(res.messages);
         scrollToEnd();
-        debug(`[chat] ${chat.id}: loaded ${res.messages.length} messages`);
+        debug(`[chat] ${id}: loaded ${res.messages.length} messages`);
       })
-      .catch((e) => { error(`[chat] ${chat.id}: load messages failed`, e); })
-      .finally(() => isLoading = false);
+      .catch((e) => { error(`[chat] ${id}: load messages failed`, e); })
+      .finally(() => {
+        if (feedChatId === id) isLoading = false;
+      });
   });
 
   /**
@@ -427,27 +522,27 @@
    */
   $effect(() => {
     const signal = statusState.lastMessageSignal;
-    const chat = chatsState.selected;
-    if (signal === 0 || !chat || chat.type === 'external' || chat.isPendingRequest || !statusState.backendRunning) return;
+    const id = feedChatId;
+    if (signal === 0 || !id) return;
 
     // Reload only when the message landed in the open chat. Signals from other
     // chats arrive constantly (channels absent from the list), so without this check
     // the open feed would be reloaded for every one of them.
-    if (!statusState.pendingChatIds.has(chat.id)) return;
+    if (!statusState.pendingChatIds.has(id)) return;
 
     untrack(() => {
-      statusState.pendingChatIds.delete(chat.id);
-      scenarioLog('reply-sync', 'signal', { signal, chat: short(chat.id) });
-      getChatMessages(chat.id)
+      statusState.pendingChatIds.delete(id);
+      scenarioLog('reply-sync', 'signal', { signal, chat: short(id) });
+      getChatMessages(id)
         .then((res) => {
+          if (feedChatId !== id) return;
           const before = messages.length;
-   setMessages(res.messages);
-   scrollToEnd();
-   scenarioLog('reply-sync', 'reloaded', {
-     chat: short(chat.id),
-     before,
-     after: res.messages.length,
-     replies: res.messages.filter((m: any) => isReply(m)).length,
+          applyFetched(res.messages, true);
+          scenarioLog('reply-sync', 'reloaded', {
+            chat: short(id),
+            before,
+            after: res.messages.length,
+            replies: res.messages.filter((m: any) => isReply(m)).length,
           });
         })
         .catch((e) => scenarioLog('reply-sync', 'error', { error: formatError(e) }, 'warn'));
@@ -529,6 +624,8 @@
           ...(responseTo ? { responseTo } : {}),
         },
       ];
+      // An own message always brings the feed to its end, even for a reader above.
+      scrollToEnd();
     } catch (e) {
       error(`[chat] ${chat.id}: send failed`, e);
       statusState.errorMsg = "Failed to send message";
@@ -769,8 +866,10 @@
         onSent={(sent) => (messages = [...messages, sent])}
       />
     {:else}
-      <!-- Message history. Same reason for `min-h-0` and padding on the inner `div`. -->
-      <ScrollArea class="flex-1 min-h-0">
+      <!-- Message history. Same reason for `min-h-0` and padding on the inner `div`.
+           The wrapper is the positioning box for the "new messages" button. -->
+      <div class="relative flex-1 min-h-0 flex flex-col">
+      <ScrollArea class="flex-1 min-h-0" bind:viewportRef={viewport}>
         <div class="p-4 {chatsState.selected.type === 'community' ? 'bg-background min-h-full' : ''}">
         {#if isLoading}
           <p class="text-muted-foreground text-sm">{i18n.t('Loading messages...')}</p>
@@ -805,7 +904,6 @@
                 </div>
               {/if}
             {/each}
-            <div id="chat-end"></div>
           </div>
         {:else}
           <div class="space-y-3">
@@ -895,6 +993,15 @@
         {/if}
         </div>
       </ScrollArea>
+      {#if hasUnseen}
+        <button
+          onclick={scrollToEnd}
+          class="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-xs shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
+        >
+          {i18n.t('New messages')} ↓
+        </button>
+      {/if}
+      </div>
 
       <!--
         Feed input. A channel where the account cannot post still takes comments: the
