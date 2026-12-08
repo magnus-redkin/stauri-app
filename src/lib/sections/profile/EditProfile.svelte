@@ -1,12 +1,13 @@
 <script lang="ts">
   /**
-   * Profile editing: picture, name, ENS, password, seed phrase.
+   * Profile editing: picture, name, ENS, password, seed phrase, deletion.
    *
    * @remarks
    * The blocks are ordered the way the user meets them: identity first (picture, name),
    * then the two secrets — the password that protects this device and the seed phrase
    * that restores the profile anywhere. Each secret has its own button, so saving a
-   * name never implies anything about them.
+   * name never implies anything about them. Deleting the profile comes last, apart
+   * from the rest, the way destructive actions are kept out of reach of a stray tap.
    */
   import { i18n } from '$lib/i18n';
   import { untrack } from 'svelte';
@@ -31,15 +32,25 @@
   import { User } from 'lucide-svelte';
   import CreateSeed from './CreateSeed.svelte';
   import ChangePassword from './ChangePassword.svelte';
+  import DeleteProfileDialog from './DeleteProfileDialog.svelte';
 
   let {
     onNavigate,
     compact = false,
+    onDeleteProfile,
   }: {
     onNavigate?: (section: string) => void;
     /** Narrow layout: the shell header already says "Edit Profile" and carries the pencil. */
     compact?: boolean;
+    /**
+     * Deletes the signed-in profile from this device and leaves it. The block is
+     * shown only when the shell passes this: deletion ends the session, which is
+     * the shell's to do.
+     */
+    onDeleteProfile?: () => Promise<void>;
   } = $props();
+
+  let showDelete = $state(false);
 
   let originalDisplayName = $state(statusState.alias || '');
   let displayName = $state(originalDisplayName);
@@ -347,6 +358,33 @@
           </button>
         {/if}
       </div>
+
+      {#if onDeleteProfile}
+        <!-- Last, and set apart: the only action here that cannot be undone. -->
+        <div class="border-t border-destructive/30 pt-4 flex flex-col gap-2">
+          <h3 class="text-sm font-semibold text-destructive">{i18n.t('Delete profile')}</h3>
+          <p class="text-xs text-muted-foreground">
+            {i18n.t('Removes the profile from this device. Remember your seed phrase: only it restores the profile and the wallet.')}
+          </p>
+          <button
+            onclick={() => (showDelete = true)}
+            class="w-full p-3 rounded-lg border bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive/20 transition-colors text-sm font-medium"
+          >
+            {i18n.t('Delete profile from this device')}
+          </button>
+        </div>
+      {/if}
     </div>
   </div>
+{/if}
+
+{#if showDelete && onDeleteProfile}
+  <DeleteProfileDialog
+    onDelete={onDeleteProfile}
+    onClose={() => (showDelete = false)}
+    onSavePhrase={() => {
+      showDelete = false;
+      showCreateSeed = true;
+    }}
+  />
 {/if}

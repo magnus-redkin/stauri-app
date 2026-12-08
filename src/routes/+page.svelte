@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { info } from '$lib/utils/log';
+  import { info, warn } from '$lib/utils/log';
   import { formatError } from '$lib/utils/errors';
   import { i18n } from '$lib/i18n';
 
@@ -99,6 +99,7 @@
     pinRules,
     pinState,
     savePin,
+    deleteCredential,
     savePinFromPending,
     type PinRules,
   } from '$lib/status/credentials';
@@ -115,6 +116,7 @@
   import PairingScreen from '$lib/sections/auth/PairingScreen.svelte';
   import CreateName from '$lib/sections/auth/CreateName.svelte';
   import { rememberProfileName } from '$lib/stores/profileNames';
+  import { forgetProfileTraces } from '$lib/utils/profileDeletion';
   import { saveSetting } from '$lib/status/wallet';
   import { sendContactUpdates } from '$lib/status/messaging';
 
@@ -1797,8 +1799,24 @@
     if (id === 'dapps') resetDappsView();
   }
 
-  async function handleDisconnect() {
+  /**
+   * Leaves the profile and returns to the entry screen.
+   *
+   * @param afterLogout - Runs between the logout and the backend stop: the only
+   *   moment the profile's databases are closed while status-go still answers.
+   *   Deletion uses it. An error there is shown on the entry screen once the
+   *   disconnect has finished; the sign-out itself is not undone.
+   */
+  async function handleDisconnect(afterLogout?: () => Promise<void>) {
     await logout();
+    let afterLogoutError = '';
+    if (afterLogout) {
+      try {
+        await afterLogout();
+      } catch (e) {
+        afterLogoutError = formatError(e);
+      }
+    }
     await disconnect();
     resetState();
     resetContacts();
@@ -1842,6 +1860,43 @@
     if (statusState.accounts.length > 0) {
       selectedAccountKeyUid = statusState.accounts[0]["key-uid"];
     }
+    if (afterLogoutError) statusState.errorMsg = afterLogoutError;
+  }
+
+  /**
+   * Deletes the signed-in profile from this device and returns to the entry screen.
+   *
+   * @remarks
+   * Order matters. status-go removes the database files of the profile, and it does
+   * not stop the node for that: deleting them under a running session fails on
+   * Windows (the files are open) and on Linux leaves the node writing into unlinked
+   * files. So the session is closed first (`handleDisconnect` logs out), the files go
+   * while the backend still answers, and only then is it stopped.
+   *
+   * The PIN envelope and the local caches (profile name, seed flag) go too: a later
+   * restore of the same profile must not inherit a PIN that unlocked a database that
+   * no longer exists. Their failure does not fail the deletion — the profile itself is
+   * already gone.
+   *
+   * Values are captured before anything changes: `logout` clears the key uid.
+   */
+  async function deleteSignedInProfile(): Promise<void> {
+    const keyUid = statusState.accountKeyUid;
+    const dataDir = statusState.backendDataDir;
+    const network = sessionSlot?.network;
+    if (!keyUid || !dataDir) throw new Error(i18n.t('No profile is signed in'));
+    info(`[profile] deleting profile ${keyUid.slice(0, 10)}`);
+    await handleDisconnect(async () => {
+      await deleteProfile(keyUid, `${dataDir}/keystore/${keyUid}`);
+      if (network) {
+        await deleteCredential(network, keyUid).catch((e) =>
+          warn('[profile] PIN envelope was not removed:', e)
+        );
+      }
+      forgetProfileTraces(keyUid);
+      setAccounts(statusState.accounts.filter((a: any) => a?.['key-uid'] !== keyUid));
+      info('[profile] profile deleted');
+    });
   }
 </script>
 
@@ -1921,7 +1976,7 @@
           phrase and landed on Edit.page instead of Home.
         -->
         {#if activeSection === 'profile' && mobileEditProfile}
-   <EditProfile compact={true} onNavigate={(s) => { mobileEditProfile = false; activeSection = s; }} />
+   <EditProfile compact={true} onNavigate={(s) => { mobileEditProfile = false; activeSection = s; }} onDeleteProfile={deleteSignedInProfile} />
         {:else if activeSection === 'profile' && mobileSendProfile}
           <!--
             Sending from a phone: the list is replaced by the pairing screen, which shows
@@ -2044,7 +2099,7 @@ onSave={() => {
               onBack={handlePairingBack}
             />
           {:else}
-            <EditProfile compact={false} onNavigate={(s) => activeSection = s} />
+            <EditProfile compact={false} onNavigate={(s) => activeSection = s} onDeleteProfile={deleteSignedInProfile} />
    {/if}
         {:else if activeSection === 'settings'}
           <SettingsMain />

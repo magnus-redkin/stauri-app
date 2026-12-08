@@ -336,7 +336,8 @@ export function setPendingRequestsCount(count: number) {
  *
  * @param keyUid - Profile identifier from settings.
  */
-function seedSavedKey(keyUid: string): string {
+/** `localStorage` key of the "phrase written down" flag of a profile. */
+export function seedSavedKey(keyUid: string): string {
   return `stauri_seed_saved:${keyUid}`;
 }
 
