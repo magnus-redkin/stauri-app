@@ -173,7 +173,7 @@
     <div class="space-y-4 max-w-md">
       <div>
         <div class="flex items-center justify-between">
-          <label class="text-sm font-medium" for="swap-from">{i18n.t('From')}</label>
+          <label class="text-sm font-medium" for="swap-from">{i18n.t('Select token')}</label>
           {#if fromToken}
             <div class="flex items-center gap-2">
               <span class="text-xs text-muted-foreground">
@@ -221,7 +221,7 @@
       </div>
 
       <div>
-        <label class="text-sm font-medium" for="swap-to">{i18n.t('To')}</label>
+        <label class="text-sm font-medium" for="swap-to">{i18n.t('Select token')}</label>
         <select
           id="swap-to"
           bind:value={swapState.toKey}
