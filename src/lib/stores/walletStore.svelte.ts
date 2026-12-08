@@ -125,10 +125,10 @@ export async function loadWallet(force = false) {
   }
 
   walletState.isLoading = true;
-  walletState.error = '';
-  // `rpcError` is NOT cleared here: otherwise every poll would briefly drop the
-  // banner and the UI would flicker between the error and a list of zeros. It is
-  // overwritten below once the response arrives.
+  // Neither `error` nor `rpcError` is cleared here: the poll runs every few
+  // seconds, and clearing at the start would drop a standing banner for the
+  // duration of each request — the screen would blink between the error and the
+  // list. Both are overwritten once the response arrives.
 
   try {
 
@@ -238,6 +238,7 @@ export async function loadWallet(force = false) {
 
     walletState.balances = parsed;
     walletState.loaded = true;
+    walletState.error = '';
 
     // 5. Prices — mainnet chains only.
     //

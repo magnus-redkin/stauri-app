@@ -199,6 +199,18 @@
     return CHAIN_NAMES[chainId] ?? String(chainId);
   }
 
+  /**
+   * The loader is for the first load only.
+   *
+   * @remarks
+   * `walletState.isLoading` is true during every background refresh too — the
+   * balance poll runs every few seconds. Hiding the list for those requests
+   * unmounted and remounted it each time: the screen blinked and the scroll
+   * position reset to the top. Once balances are loaded they stay on screen and
+   * are replaced in place when the next answer arrives.
+   */
+  const firstLoad = $derived(walletState.isLoading && !walletState.loaded);
+
   function formatGroupBalance(g: AssetGroup): string {
     if (g.totalBalance === 0n) return '0.00';
     return formatBalance(g.totalBalance.toString(), g.decimals);
@@ -206,7 +218,7 @@
 </script>
 
 <div class="h-full flex flex-col overflow-hidden">
-  {#if walletState.isLoading}
+  {#if firstLoad}
     <p class="p-6 text-muted-foreground">{i18n.t('Loading balances...')}</p>
   {:else if walletState.error}
     <p class="p-6 text-destructive text-sm">{walletState.error}</p>
@@ -216,7 +228,7 @@
     </div>
   {/if}
 
-  {#if !walletState.isLoading}
+  {#if !firstLoad}
     <ScrollArea class="flex-1 min-h-0">
       {#if rows.length === 0}
         <p class="p-6 text-muted-foreground text-sm italic">{i18n.t('No balances found.')}</p>
