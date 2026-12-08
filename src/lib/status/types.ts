@@ -203,5 +203,12 @@ export interface MessagesNewEvent extends StatusEventBase {
      * @see `saveDataAndPrepareResponse` and `HandleContactUpdate` in status-go
      */
     contacts?: any[];
+    /**
+     * Messages deleted for everyone, by their author or a moderator.
+     *
+     * A deletion is not delivered as a changed message: status-go drops the record
+     * from `messages` and reports it here (`MessengerResponse.AddRemovedMessage`).
+     */
+    removedMessages?: Array<{ chatId: string; messageId: string; deletedBy?: string }>;
   };
 }

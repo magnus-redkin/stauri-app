@@ -11,7 +11,7 @@
 
 import { info, warn } from './log';
 
-export type ScenarioName = 'create-auto' | 'create-request' | 'join' | 'comment' | 'reply-sync';
+export type ScenarioName = 'create-auto' | 'create-request' | 'join' | 'comment' | 'reply-sync' | 'message-menu';
 
 /**
  * Writes one scenario step to the log, and on Android to the bridge trace.

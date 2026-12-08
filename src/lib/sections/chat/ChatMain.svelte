@@ -6,6 +6,9 @@
   import {
     getChatMessages,
     sendChatMessage,
+    editMessage,
+    deleteMessageForEveryone,
+    deleteMessageForMe,
     isReply,
   } from '$lib/status/messaging';
   import { statusState } from '$lib/stores/statusStore.svelte';
@@ -19,6 +22,15 @@
   import { debug, error } from '$lib/utils/log';
   import { stickToBottom, type StickToBottom } from '$lib/utils/stickToBottom';
   import { autoGrow } from '$lib/utils/autoGrow';
+  import {
+    canEditMessage,
+    deleteMode,
+    forwardTargets,
+    forwardText,
+    isShown,
+    messagesFingerprint,
+    PENDING_ID_PREFIX,
+  } from '$lib/utils/messageActions';
   import { invoke } from '@tauri-apps/api/core';
   import {
     pendingJoinRequests,
@@ -31,6 +43,9 @@
   import JoinInvitePanel from './JoinInvitePanel.svelte';
   import CreateChannelPanel from './CreateChannelPanel.svelte';
   import ContactsSearchPanel from './ContactsSearchPanel.svelte';
+  import MessageMenu, { type MenuItem } from './MessageMenu.svelte';
+  import type { ChatItem } from './ChatLeft.svelte';
+  import ForwardDialog from './ForwardDialog.svelte';
 
   let messages = $state<any[]>([]);
 
@@ -38,8 +53,14 @@
   const byTime = (a: any, b: any) =>
     (Number(a.clock ?? 0) || Number(a.whisperTimestamp ?? 0)) -
     (Number(b.clock ?? 0) || Number(b.whisperTimestamp ?? 0));
+  /**
+   * Sets the feed from a fetch: shown records only, oldest first.
+   *
+   * @remarks
+   * Deleted messages stay in the node's answer with a flag (see `isShown`).
+   */
   function setMessages(list: any[]) {
-    messages = [...list].sort(byTime);
+    messages = list.filter(isShown).sort(byTime);
   }
 
   /**
@@ -76,11 +97,13 @@
    * and replaced the feed every ten seconds.
    */
   function applyFetched(list: any[], always: boolean): boolean {
-    const next = [...list].sort(byTime);
+    const next = list.filter(isShown).sort(byTime);
     const newestNow = messages[messages.length - 1]?.id;
     const newestNext = next[next.length - 1]?.id;
     const arrived = newestNow !== newestNext;
-    if (always || arrived || next.length !== messages.length) messages = next;
+    // The fingerprint also catches an edit or a deletion in the middle of the feed,
+    // which keep both the count and the newest id.
+    if (always || messagesFingerprint(next) !== messagesFingerprint(messages)) messages = next;
     if (arrived) noteIncoming();
     return arrived;
   }
@@ -195,9 +218,6 @@
   let menuOpen = $state(false);
   let menuNotice = $state('');
 
-  /** Post whose "⋯" menu is open. */
-  let postMenuId = $state<string | null>(null);
-
   /**
    * Copies a link to the channel.
    *
@@ -207,7 +227,6 @@
    * be found in Stauri by its text. This limitation is deliberate.
    */
   async function copyPostLink() {
-    postMenuId = null;
     const chat = chatsState.selected;
     if (!chat?.communityId) return;
     const channelId = chat.id.slice(chat.communityId.length);
@@ -246,6 +265,178 @@
     }
     setTimeout(() => (menuNotice = ''), 2500);
   }
+  /** Shows a short notice in the header; a newer notice is not cut short by an older timer. */
+  function flash(text: string) {
+    menuNotice = text;
+    setTimeout(() => {
+      if (menuNotice === text) menuNotice = '';
+    }, 2500);
+  }
+
+  /** Message whose menu is open, and the point the menu stands at. */
+  let menu = $state<{ msg: any; x: number; y: number } | null>(null);
+  /** Message being edited in the composer, or `null`. */
+  let editing = $state<any | null>(null);
+  /** Message being forwarded, or `null`. */
+  let forwarding = $state<any | null>(null);
+  /** The composer, focused when an edit starts. */
+  let composer = $state<HTMLTextAreaElement | null>(null);
+
+  /** Whether the user moderates the open channel's community: may delete others' posts. */
+  const canModerate = $derived(
+    !!chatsState.selected?.communityId &&
+      !!chatsState.communities.find((c) => c.id === chatsState.selected?.communityId)?.canManageUsers
+  );
+
+  /** Chats the open message can be forwarded to. */
+  const targets = $derived(
+    forwardTargets(chatsState.items, chatsState.communities, chatsState.selected?.id)
+  );
+
+  /**
+   * Opens the menu at the cursor (right mouse button, or a long press on touch).
+   *
+   * @remarks
+   * When text is selected the native menu is left alone: the user wants to copy a
+   * part of the message, which the native menu does better.
+   */
+  function openMenuAtPointer(e: MouseEvent, msg: any) {
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+    menu = { msg, x: e.clientX, y: e.clientY };
+  }
+
+  /** Opens the menu under the "⋯" button, right edges aligned. */
+  function openMenuAtButton(e: MouseEvent, msg: any) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { msg, x: rect.right - 176, y: rect.bottom + 4 };
+  }
+
+  /** Actions offered for a message; only those status-go would accept. */
+  function menuItems(msg: any): MenuItem[] {
+    const items: MenuItem[] = [];
+    const myKey = statusState.publicKey;
+    if (canWrite && canEditMessage(msg, myKey)) {
+      items.push({ label: i18n.t('Edit'), onSelect: () => startEdit(msg) });
+    }
+    if (msg.text) {
+      items.push({ label: i18n.t('Copy'), onSelect: () => copyText(msg) });
+      if (targets.length > 0) items.push({ label: i18n.t('Forward'), onSelect: () => (forwarding = msg) });
+    }
+    if (chatsState.selected?.type === 'community') {
+      items.push({ label: i18n.t('Copy link'), onSelect: copyPostLink });
+    }
+    const mode = deleteMode(msg, myKey, canModerate);
+    if (mode === 'everyone') {
+      items.push({ label: i18n.t('Delete'), destructive: true, onSelect: () => removeMessage(msg, 'everyone') });
+    } else if (mode === 'me') {
+      items.push({ label: i18n.t('Delete for me'), destructive: true, onSelect: () => removeMessage(msg, 'me') });
+    }
+    return items;
+  }
+
+  async function copyText(msg: any) {
+    try {
+      await navigator.clipboard.writeText(msg.text);
+      flash(i18n.t('Copied'));
+    } catch (e) {
+      flash(i18n.t('Copy failed'));
+      error('[chat] copy message failed', e);
+    }
+  }
+
+  /** Puts a message back into the composer for editing. */
+  function startEdit(msg: any) {
+    editing = msg;
+    // The comments page has its own field and fills it from `editing`.
+    if (openPostId) return;
+    inputText = msg.text ?? '';
+    queueMicrotask(() => {
+      composer?.focus();
+      composer?.setSelectionRange(inputText.length, inputText.length);
+    });
+  }
+
+  function cancelEdit() {
+    editing = null;
+    inputText = '';
+  }
+
+  /**
+   * Sends the edited text.
+   *
+   * @remarks
+   * The feed is updated from the backend's answer, which carries the edited
+   * record; without it the text is patched locally. A failed edit puts the text
+   * back into the composer, so the user does not lose what they typed.
+   */
+  async function commitEdit(msg: any, text: string): Promise<boolean> {
+    editing = null;
+    if (text === msg.text) return true;
+    try {
+      const res = await editMessage(msg.id, text);
+      const updated = (res?.result?.messages || []).find((m: any) => m.id === msg.id);
+      messages = messages.map((m) => (m.id === msg.id ? (updated ?? { ...m, text, editedAt: Date.now() }) : m));
+      scenarioLog('message-menu', 'edited', { message: short(msg.id) });
+      return true;
+    } catch (e) {
+      error(`[chat] edit ${msg.id} failed`, e);
+      statusState.errorMsg = formatError(e);
+      editing = msg;
+      return false;
+    }
+  }
+
+  /** Saves the edit typed into the feed's composer. */
+  async function saveEdit() {
+    const msg = editing;
+    const text = inputText;
+    if (!msg || !text.trim()) return;
+    inputText = '';
+    if (!(await commitEdit(msg, text))) inputText = text;
+  }
+
+  /** Deletes a message for everyone or hides it on this profile, after a confirmation. */
+  async function removeMessage(msg: any, mode: 'everyone' | 'me') {
+    const chat = chatsState.selected;
+    if (!chat) return;
+    const question =
+      mode === 'everyone'
+        ? i18n.t('Delete this message for everyone?')
+        : i18n.t('Delete this message on your devices? Others will still see it.');
+    if (!window.confirm(question)) return;
+    try {
+      if (mode === 'everyone') await deleteMessageForEveryone(msg.id);
+      else await deleteMessageForMe(chat.id, msg.id);
+      messages = messages.filter((m) => m.id !== msg.id);
+      if (openPostId === msg.id) openPostId = null;
+      if (editing?.id === msg.id) cancelEdit();
+      scenarioLog('message-menu', `deleted-${mode}`, { message: short(msg.id) });
+    } catch (e) {
+      error(`[chat] delete ${msg.id} failed`, e);
+      statusState.errorMsg = formatError(e);
+    }
+  }
+
+  /** Sends the forwarded message as a new message in the picked chat. */
+  async function forwardTo(target: ChatItem) {
+    const msg = forwarding;
+    if (!msg) return;
+    const text = forwardText(msg.text, {
+      chat: chatsState.selected?.name ?? '',
+      author: isOwn(msg) ? undefined : authorNameOf(msg),
+    });
+    try {
+      await sendChatMessage(target.id, text, target.communityId || '', '');
+      forwarding = null;
+      flash(`${i18n.t('Forwarded to')} ${target.name}`);
+      scenarioLog('message-menu', 'forwarded', { to: short(target.id) });
+    } catch (e) {
+      error(`[chat] forward to ${target.id} failed`, e);
+      statusState.errorMsg = formatError(e);
+    }
+  }
+
   let isAccepting = $state(false);
 
   /**
@@ -494,6 +685,14 @@
     const id = feedChatId;
     messages = [];
     hasUnseen = false;
+    untrack(() => {
+      menu = null;
+      forwarding = null;
+      if (editing) {
+        editing = null;
+        inputText = '';
+      }
+    });
     if (!id) {
       isLoading = false;
       return;
@@ -592,6 +791,10 @@
   }
 
   async function send() {
+    if (editing) {
+      await saveEdit();
+      return;
+    }
     const chat = chatsState.selected;
     if (!inputText.trim() || !chat || !canWrite || !statusState.backendRunning) return;
     const text = inputText;
@@ -618,6 +821,9 @@
       messages = [
         ...messages,
         sent || {
+          // A temporary id: the feed is keyed by id, and two copies without one
+          // would collide. The poll replaces the copy with the saved record.
+          id: `${PENDING_ID_PREFIX}${Date.now()}`,
           text,
           from: statusState.publicKey || 'me',
           timestamp: Date.now(),
@@ -863,8 +1069,15 @@
         replies={repliesByParent.get(openPostId) || []}
         authorNameOf={authorNameOf}
  canWrite={canWrite}
-        onBack={() => (openPostId = null)}
+        onBack={() => {
+          if (editing) editing = null;
+          openPostId = null;
+        }}
         onSent={(sent) => (messages = [...messages, sent])}
+        onMenu={(e, m, fromButton) => (fromButton ? openMenuAtButton(e, m) : openMenuAtPointer(e, m))}
+        {editing}
+        onSaveEdit={commitEdit}
+        onCancelEdit={() => (editing = null)}
       />
     {:else}
       <!-- Message history. Same reason for `min-h-0` and padding on the inner `div`.
@@ -898,9 +1111,27 @@
                 </div>
               {:else}
                 <div class="flex {isOwn(msg) ? 'justify-start' : 'justify-end'}">
-                  <div class="w-3/4 rounded-lg px-3 py-2 bg-secondary/50 text-sm">
-                    <div class="text-xs text-muted-foreground mb-0.5">{isOwn(msg) ? i18n.t('You') : authorNameOf(msg)}</div>
+                  <!-- Right click opens the message menu; the "⋯" button is its keyboard- and touch-reachable twin. -->
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="group relative w-3/4 rounded-lg px-3 py-2 bg-secondary/50 text-sm {editing?.id === msg.id ? 'ring-2 ring-primary/60' : ''}"
+                    oncontextmenu={(e) => openMenuAtPointer(e, msg)}
+                  >
+                    <div class="flex items-start justify-between gap-2 mb-0.5">
+                      <span class="text-xs text-muted-foreground">{isOwn(msg) ? i18n.t('You') : authorNameOf(msg)}</span>
+                      <button
+                        onclick={(e) => openMenuAtButton(e, msg)}
+                        class="-mr-1 px-1 leading-none text-xs text-muted-foreground hover:text-foreground md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+                        aria-label={i18n.t('Message actions')}
+                        aria-haspopup="menu"
+                      >
+                        ⋯
+                      </button>
+                    </div>
                     <div class="whitespace-pre-wrap break-words">{formatMessageText(msg.text, chatsState.contacts)}</div>
+                    {#if Number(msg.editedAt) > 0}
+                      <div class="mt-0.5 text-[0.625rem] text-muted-foreground">{i18n.t('edited')}</div>
+                    {/if}
                   </div>
                 </div>
               {/if}
@@ -917,29 +1148,28 @@
                 direct chat uses, so a channel does not look like a different kind of
                 screen.
               -->
-              <div class="rounded-lg border border-border/60 bg-card px-3 py-2 shadow-sm space-y-1">
-  {#if chatsState.selected.type === 'community'}
-    <div class="relative flex justify-end">
+              <!-- Right click opens the message menu; the "⋯" button is its keyboard- and touch-reachable twin. -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="group rounded-lg border border-border/60 bg-card px-3 py-2 shadow-sm space-y-1 {editing?.id === post.id ? 'ring-2 ring-primary/60' : ''}"
+                oncontextmenu={(e) => openMenuAtPointer(e, post)}
+              >
+  <div class="text-sm">
+    <div class="flex items-start justify-between gap-2">
+      <div class="font-bold">{authorNameOf(post)}</div>
       <button
- onclick={() => (postMenuId = postMenuId === post.id ? null : post.id)}
-        class="px-1 text-xs text-muted-foreground hover:text-foreground"
-        aria-label={i18n.t('Post actions')}
-        aria-expanded={postMenuId === post.id}
+        onclick={(e) => openMenuAtButton(e, post)}
+        class="-mr-1 px-1 leading-none text-xs text-muted-foreground hover:text-foreground md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+        aria-label={i18n.t('Message actions')}
+        aria-haspopup="menu"
       >
         ⋯
       </button>
-      {#if postMenuId === post.id}
- <div role="menu" class="absolute right-0 top-full z-10 min-w-[10rem] rounded-md border border-border bg-card shadow-md py-1 text-sm">
-   <button role="menuitem" onclick={copyPostLink} class="w-full text-left px-3 py-2 hover:bg-secondary">
-     {i18n.t('Copy link')}
-   </button>
-        </div>
-      {/if}
     </div>
-         {/if}
-  <div class="text-sm">
-           <div class="font-bold">{authorNameOf(post)}</div>
     <div class="{postOpen || !postLong ? 'whitespace-pre-wrap' : 'line-clamp-4'} break-words">{formatMessageText(post.text, chatsState.contacts)}</div>
+    {#if Number(post.editedAt) > 0}
+      <div class="mt-0.5 text-[0.625rem] text-muted-foreground">{i18n.t('edited')}</div>
+    {/if}
     {#if postLong}
       <button
         onclick={() => toggleMessage(post.id)}
@@ -969,11 +1199,32 @@
                     {#each replies as reply (reply.id)}
                       {@const replyLong = isLongText(reply.text)}
                       {@const replyOpen = expandedMessages.has(reply.id)}
-                      <div class="flex gap-2 text-sm">
+                      <!-- Right click opens the message menu; the "⋯" button is its keyboard- and touch-reachable twin. -->
+                      <!-- svelte-ignore a11y_no_static_element_interactions -->
+                      <div
+                        class="group flex gap-2 text-sm rounded-md {editing?.id === reply.id ? 'ring-2 ring-primary/60' : ''}"
+                        oncontextmenu={(e) => {
+                          e.stopPropagation();
+                          openMenuAtPointer(e, reply);
+                        }}
+                      >
                         <span class="text-muted-foreground shrink-0">↳</span>
-                        <div class="{isOwn(reply) ? 'text-primary' : 'text-foreground'} min-w-0">
-                          <div class="text-xs font-medium text-muted-foreground">{authorNameOf(reply)}</div>
+                        <div class="{isOwn(reply) ? 'text-primary' : 'text-foreground'} min-w-0 flex-1">
+                          <div class="flex items-start justify-between gap-2">
+                            <span class="text-xs font-medium text-muted-foreground">{authorNameOf(reply)}</span>
+                            <button
+                              onclick={(e) => openMenuAtButton(e, reply)}
+                              class="px-1 leading-none text-xs text-muted-foreground hover:text-foreground md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+                              aria-label={i18n.t('Message actions')}
+                              aria-haspopup="menu"
+                            >
+                              ⋯
+                            </button>
+                          </div>
                           <div class="{replyOpen || !replyLong ? 'whitespace-pre-wrap' : 'line-clamp-4'} break-words">{formatMessageText(reply.text, chatsState.contacts)}</div>
+                          {#if Number(reply.editedAt) > 0}
+                            <div class="text-[0.625rem] text-muted-foreground">{i18n.t('edited')}</div>
+                          {/if}
                           {#if replyLong}
                             <button
                               onclick={() => toggleMessage(reply.id)}
@@ -1010,28 +1261,41 @@
         whenever writing is allowed at all.
       -->
       {#if canWrite && !openPostId}
-        <!--
-          A textarea that grows with the text (`autoGrow`), up to eight lines, then
-          scrolls. Enter sends; Shift+Enter breaks the line. While an IME is
-          composing, Enter confirms the composition and must not send.
-        -->
-        <div class="shrink-0 p-4 border-t border-border flex items-end gap-2">
-          <textarea
-            bind:value={inputText}
-            use:autoGrow={inputText}
-            rows="1"
-            placeholder={i18n.t('Type a message...')}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            class="flex-1 resize-none px-3 py-2 border border-input rounded-md bg-background text-foreground text-sm leading-5 focus:outline-none focus:ring-2 focus:ring-ring"
-          ></textarea>
-          <button onclick={send} class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium">
-            {i18n.t('Send')}
-          </button>
+        <div class="shrink-0 border-t border-border">
+          {#if editing}
+            <div class="flex items-center gap-2 px-4 pt-2 text-xs text-muted-foreground">
+              <span class="shrink-0 font-medium text-primary">{i18n.t('Editing')}</span>
+              <span class="min-w-0 flex-1 truncate">{editing.text}</span>
+              <button onclick={cancelEdit} class="shrink-0 hover:text-foreground" aria-label={i18n.t('Cancel editing')}>✕</button>
+            </div>
+          {/if}
+          <!--
+            A textarea that grows with the text (`autoGrow`), up to eight lines, then
+            scrolls. Enter sends; Shift+Enter breaks the line. While an IME is
+            composing, Enter confirms the composition and must not send.
+          -->
+          <div class="p-4 flex items-end gap-2">
+            <textarea
+              bind:this={composer}
+              bind:value={inputText}
+              use:autoGrow={inputText}
+              rows="1"
+              placeholder={i18n.t('Type a message...')}
+              onkeydown={(e) => {
+                if (e.key === 'Escape' && editing) {
+                  e.preventDefault();
+                  cancelEdit();
+                } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              class="flex-1 resize-none px-3 py-2 border border-input rounded-md bg-background text-foreground text-sm leading-5 focus:outline-none focus:ring-2 focus:ring-ring"
+            ></textarea>
+            <button onclick={send} class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium">
+              {editing ? i18n.t('Save') : i18n.t('Send')}
+            </button>
+          </div>
         </div>
       {:else if chatsState.selected.isRequestSent}
         <!--
@@ -1049,3 +1313,16 @@
     {/if}
   {/if}
 </div>
+
+{#if menu}
+  <MessageMenu x={menu.x} y={menu.y} items={menuItems(menu.msg)} onClose={() => (menu = null)} />
+{/if}
+
+{#if forwarding}
+  <ForwardDialog
+    targets={targets}
+    preview={forwarding.text}
+    onPick={forwardTo}
+    onClose={() => (forwarding = null)}
+  />
+{/if}

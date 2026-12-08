@@ -881,6 +881,62 @@ export async function sendChatMessage(
 }
 
 /**
+ * Replaces the text of an own message (`wakuext_editMessage`).
+ *
+ * @param messageId - Id of the message, `0x`-prefixed.
+ * @param text - New text, non-empty.
+ * @returns The backend's response; `result.messages` carries the edited record.
+ * @remarks
+ * `requests.EditMessage` takes `{ id, text }`; `id` is `HexBytes`, so it must keep
+ * its `0x` prefix. status-go accepts the edit only from the author and only for
+ * text-like content (see `canEditMessage`).
+ */
+export async function editMessage(messageId: string, text: string): Promise<any> {
+  return await statusFetch('CallRPC', {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'wakuext_editMessage',
+    params: [{ id: normalizeHex(messageId), text }],
+  });
+}
+
+/**
+ * Deletes a message for every participant (`wakuext_deleteMessageAndSend`).
+ *
+ * @param messageId - Id of the message.
+ * @returns The backend's response.
+ * @remarks
+ * Allowed for the author, and for a community moderator on someone else's message;
+ * the backend refuses anyone else (see `deleteMode`).
+ */
+export async function deleteMessageForEveryone(messageId: string): Promise<any> {
+  return await statusFetch('CallRPC', {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'wakuext_deleteMessageAndSend',
+    params: [messageId],
+  });
+}
+
+/**
+ * Hides a message on this profile's devices only (`wakuext_deleteMessageForMeAndSync`).
+ *
+ * @param chatId - Chat the message is in.
+ * @param messageId - Id of the message.
+ * @returns The backend's response.
+ * @remarks
+ * Works on any message the user can see; the other participants keep it.
+ */
+export async function deleteMessageForMe(chatId: string, messageId: string): Promise<any> {
+  return await statusFetch('CallRPC', {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'wakuext_deleteMessageForMeAndSync',
+    params: [chatId, messageId],
+  });
+}
+
+/**
  * Whether a message is a comment.
  *
  * @param msg - Message record, possibly absent.

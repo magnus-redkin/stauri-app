@@ -221,6 +221,11 @@ export function processSignal(rawJson: string) {
       for (const m of parsed.event?.messages ?? []) {
         if (m?.chatId) statusState.pendingChatIds.add(m.chatId);
       }
+      // A deletion travels separately from `messages`; without this the open chat
+      // would keep showing a deleted message until the next poll.
+      for (const r of (parsed as MessagesNewEvent).event?.removedMessages ?? []) {
+        if (r?.chatId) statusState.pendingChatIds.add(r.chatId);
+      }
 
       // A contact update travels in the same signal but not as a message, so the
       // `messages` loop above skips it. Queueing the records here means the chat list
