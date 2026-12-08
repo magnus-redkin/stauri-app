@@ -3,6 +3,7 @@ import type { StatusEvent, NodeLoginEvent, MessagesNewEvent, GenericEvent } from
 import { logout as apiLogout } from '$lib/status/api';
 import { info } from '$lib/utils/log';
 import { rememberProfileName } from '$lib/stores/profileNames';
+import { resetNotesTransport } from '$lib/status/notesTransport';
 
 export const statusState = $state({
   isConnected: false,
@@ -362,6 +363,8 @@ export function setSeedSaved(saved: boolean) {
 }
 
 export async function logout() {
+  // The next profile on this device has its own Notes chats.
+  resetNotesTransport();
   if (!statusState.backendRunning) return;
   try {
     await apiLogout();

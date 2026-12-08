@@ -41,6 +41,7 @@ import { feedChatItems, markFeedSeen } from './feedsStore.svelte';
 import { formatError } from '$lib/utils/errors';
 import type { ChatItem } from '$lib/sections/chat/ChatLeft.svelte';
 import type { Community, CommunityChat } from '$lib/status/types';
+import { notesTransport, withoutNotesTransport } from '$lib/status/notesTransport';
 
 export const chatsState = $state({
   items: [] as ChatItem[],
@@ -242,7 +243,7 @@ export async function loadChats(force = false): Promise<void> {
     // closure boundary. Capture the value once.
     chatsState.isLoading = true;
     try {
-      const [previews, contactsRes, communities] = await Promise.all([
+      const [allPreviews, contactsRes, allCommunities, transport] = await Promise.all([
         getChats(),
         getContacts(),
         // `getCommunities` (`wakuext_communities` = `All()`), not `getJoinedCommunities`: the
@@ -254,7 +255,11 @@ export async function loadChats(force = false): Promise<void> {
           warn('[chats] communities failed:', e);
           return [] as Community[];
         }),
+        notesTransport(statusState.publicKey),
       ]);
+      // The Notes log travels through a community channel and a public chat; they
+      // are the notes themselves in transit, not conversations (see notesTransport).
+      const { previews, communities } = withoutNotesTransport(allPreviews, allCommunities, transport);
 
       info(
         `[chats] loaded chats=${previews.length} contacts=${contactsRes.result?.length ?? 0} ` +

@@ -31,6 +31,7 @@ import { chatsState, loadChats } from './chatsStore.svelte';
 import { debug, info, warn } from '$lib/utils/log';
 import { formatError } from '$lib/utils/errors';
 import type { Community, CommunityAccess, CommunityChat } from '$lib/status/types';
+import { notesTransport, withoutNotesTransport } from '$lib/status/notesTransport';
 
 /** Catalog entry; its description may not be loaded yet. */
 export interface CatalogEntry {
@@ -125,7 +126,7 @@ export async function loadCommunities(force = false): Promise<void> {
 
   communitiesState.isLoading = true;
   try {
-    const [curated, known] = await Promise.all([
+    const [curated, allKnown] = await Promise.all([
       getCuratedCommunities().catch((e) => {
         warn('[communities] curated failed:', e);
         return {
@@ -140,6 +141,9 @@ export async function loadCommunities(force = false): Promise<void> {
         return [] as Community[];
       }),
     ]);
+    // The Notes community is the notes log's transport, not a place to browse.
+    const transport = await notesTransport(statusState.publicKey);
+    const known = withoutNotesTransport([], allKnown, transport).communities;
 
     info(
       `[communities] curated ids=${curated.ids.length} ` +

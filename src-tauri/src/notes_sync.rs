@@ -65,6 +65,23 @@ pub fn pointer_of(text: &str) -> Option<String> {
     ok.then(|| id.to_string())
 }
 
+/// The first pointer among a chat's messages.
+pub fn pointer_in(messages: &[Value]) -> Option<String> {
+    messages
+        .iter()
+        .filter_map(|m| m.get("text").and_then(|t| t.as_str()))
+        .find_map(pointer_of)
+}
+
+/// Where the notes travel: the two chats the chat list must not show.
+#[derive(Debug, Default, serde::Serialize, PartialEq)]
+pub struct Transport {
+    /// The personal chat that carries the pointer.
+    pub topic: String,
+    /// The community whose channel carries the records; absent until known.
+    pub community: Option<String>,
+}
+
 /// Parses the notes records out of a chat's messages.
 ///
 /// # Remarks
@@ -114,11 +131,7 @@ async fn ensure_community(topic: &str) -> AppResult<String> {
     rpc("wakuext_createPublicChat", json!([{ "id": topic }])).await?;
     fetch_history(topic).await;
     let messages = chat_messages(topic).await?;
-    if let Some(id) = messages
-        .iter()
-        .filter_map(|m| m.get("text").and_then(|t| t.as_str()))
-        .find_map(pointer_of)
-    {
+    if let Some(id) = pointer_in(&messages) {
         return Ok(id);
     }
 
@@ -280,9 +293,49 @@ pub async fn pull(store: &Store) -> AppResult<SyncReport> {
     Ok(SyncReport { added, community })
 }
 
+/// The notes chats of the signed-in profile, without creating or fetching anything.
+///
+/// # Errors
+/// `Backend` when the messenger is not running.
+///
+/// # Remarks
+/// The records are JSON messages in a community channel, and the pointer is a
+/// message in a public chat: both are ordinary chats to status-go, so the chat list
+/// showed them — raw records with a "Comment" button. The list hides them by the
+/// ids this returns.
+///
+/// Read-only on purpose: [`ensure_community`] creates the chat and the community,
+/// and running it for every user who opens the chat list would create a Notes
+/// community for people who never installed the plugin. The pointer is read from
+/// the local history; before the first pull it may be absent, and so is the
+/// community then — nothing of it is in the list yet either.
+pub async fn transport() -> AppResult<Transport> {
+    let key = public_key().await?;
+    let topic = topic_for(&key);
+    // No chat yet means no pointer; it is not an error for the caller.
+    let community = match chat_messages(&topic).await {
+        Ok(messages) => pointer_in(&messages),
+        Err(_) => None,
+    };
+    Ok(Transport { topic, community })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_is_found_among_other_messages() {
+        let id = "0x0358b8fe0cdc42d25578ae25345b9cdae693576615b9c8d8ac28459f5095f44af0";
+        let messages = vec![
+            json!({"text": "hello"}),
+            json!({"contentType": 11}),
+            json!({"text": format!("notes-community:{id}")}),
+        ];
+        assert_eq!(pointer_in(&messages), Some(id.to_string()));
+        assert_eq!(pointer_in(&[json!({"text": "hello"})]), None);
+        assert_eq!(pointer_in(&[]), None);
+    }
 
     #[test]
     fn the_topic_depends_only_on_the_key() {
@@ -359,4 +412,13 @@ pub async fn notes_sync_command() -> AppResult<SyncReport> {
         tracing::warn!(error = %e.message, "notes: flush failed");
     }
     pull(&store).await
+}
+
+/// The notes chats of the signed-in profile, for the chat list to hide.
+///
+/// # Errors
+/// `Backend` when the messenger is not running.
+#[tauri::command]
+pub async fn notes_transport_command() -> AppResult<Transport> {
+    transport().await
 }

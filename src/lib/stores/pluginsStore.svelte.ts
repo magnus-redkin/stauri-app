@@ -11,6 +11,8 @@ import { i18n } from '$lib/i18n';
 import { formatError } from '$lib/utils/errors';
 import { warn } from '$lib/utils/log';
 import { withTheme } from '$lib/utils/pluginTheme';
+import { rememberNotesCommunity } from '$lib/status/notesTransport';
+import { statusState } from '$lib/stores/statusStore.svelte';
 
 /** One row of the section. Matches `DappEntry` in `src-tauri/src/dapps.rs`. */
 export interface DappEntry {
@@ -121,8 +123,12 @@ let notesPull: Promise<void> | null = null;
  */
 function pullNotes(): Promise<void> {
   if (notesPull) return notesPull;
-  notesPull = invoke('notes_sync_command')
-    .then(() => undefined)
+  notesPull = invoke<{ community?: string }>('notes_sync_command')
+    .then((report) => {
+      // The pull may have just created the Notes community: hide it from the chat
+      // list at once rather than after the next transport lookup.
+      if (report?.community) rememberNotesCommunity(statusState.publicKey, report.community);
+    })
     .catch((e) => warn('[notes] sync failed:', e))
     .finally(() => {
       notesPull = null;
