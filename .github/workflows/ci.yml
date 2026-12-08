@@ -26,12 +26,11 @@ jobs:
       # предупреждением в каждой аннотации.
       - uses: actions/checkout@v7
 
+      # Версия pnpm берётся из packageManager в package.json. Задавать её и здесь
+      # нельзя: action-setup@v6 падает на двух источниках версии.
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10
 
-      # Node 20 снят с поддержки; 24 — текущий LTS. Версия pnpm та же, что
-      # в packageManager в package.json.
+      # Node 20 снят с поддержки; 24 — текущий LTS.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
