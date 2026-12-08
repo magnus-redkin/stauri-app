@@ -2,17 +2,15 @@
 @import "tw-animate-css";
 
 /*
- * Тёмная тема определяется атрибутом data-theme="dark", а не классом .dark.
+ * Темы задаются атрибутом data-theme на <html>: light, dark, dim.
  *
- * Раньше было две системы: maroon/light через data-theme, dark через класс.
- * Это мешало добавить четвёртую тему и ломало light (она переопределяла
- * только часть переменных, остальные наследовались от maroon — «светлая»
- * на самом деле оставалась бежевой).
+ * Тем было пять (maroon, light, green, blue, dark); оставлены три. Сохранённое
+ * имя старой темы при запуске переводится в новую (uiStore, normalizeTheme).
  *
- * shadcn-компоненты используют dark:-утилиты. Этот вариант сохраняет их
- * работоспособность: dark: срабатывает внутри [data-theme="dark"].
+ * shadcn-компоненты используют dark:-утилиты. Вариант ниже включает их в обеих
+ * тёмных темах: dim — тоже тёмная, только светлее.
  */
-@custom-variant dark (&:where([data-theme="dark"] *));
+@custom-variant dark (&:where([data-theme="dark"] *, [data-theme="dim"] *));
 
 html, body {
   height: 100%;
@@ -55,52 +53,17 @@ html, body {
 
 /* Native controls follow the theme: scrollbars, selects, date pickers. */
 :root,
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-theme="dim"] {
   color-scheme: dark;
 }
-[data-theme="maroon"],
-[data-theme="light"],
-[data-theme="green"],
-[data-theme="blue"] {
+[data-theme="light"] {
   color-scheme: light;
 }
 
 /* =========================================
-   MAROON — основная тема Stauri
-   ========================================= */
-[data-theme="maroon"] {
-  --background: #fafafa;
-  --foreground: #18181b;
-  --card: #ffffff;
-  --card-foreground: #18181b;
-  --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #991b1b;
-  --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #f4f4f5;
-  --accent-foreground: #991b1b;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --success: #16a34a;
-  --success-foreground: #ffffff;
-  --warning: #d97706;
-  --warning-foreground: #ffffff;
-  --info: #2563eb;
-  --info-foreground: #ffffff;
-  --surface: #f4f4f5;
-  --surface-raised: #ffffff;
-  --overlay: rgb(0 0 0 / 0.1);
-  --border: #e4e4e7;
-  --input: #e4e4e7;
-  --ring: #991b1b;
-}
-
-/* =========================================
-   LIGHT — нейтральная светлая
+   LIGHT — светлая: синие заголовки и ссылки,
+   зелёный — успех. Палитра бывшей темы blue.
    ========================================= */
 [data-theme="light"] {
   --background: #fafafa;
@@ -109,14 +72,14 @@ html, body {
   --card-foreground: #18181b;
   --popover: #ffffff;
   --popover-foreground: #18181b;
-  --primary: #18181b;
+  --primary: #2563eb;
   --primary-foreground: #ffffff;
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
   --muted: #f4f4f5;
   --muted-foreground: #71717a;
   --accent: #f4f4f5;
-  --accent-foreground: #18181b;
+  --accent-foreground: #2563eb;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #16a34a;
@@ -130,7 +93,7 @@ html, body {
   --overlay: rgb(0 0 0 / 0.1);
   --border: #e4e4e7;
   --input: #e4e4e7;
-  --ring: #18181b;
+  --ring: #2563eb;
 }
 
 /* =========================================
@@ -168,71 +131,39 @@ html, body {
 }
 
 /* =========================================
-   GREEN — лесная зелёная
+   DIM — приглушённая: тёмная, но заметно светлее
+   dark. Фон — сине-серый, а не почти чёрный;
+   контраст текста не ниже 4.5:1.
    ========================================= */
-[data-theme="green"] {
-  --background: #fafafa;
-  --foreground: #18181b;
-  --card: #ffffff;
-  --card-foreground: #18181b;
-  --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #15803d;
-  --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #f4f4f5;
-  --accent-foreground: #15803d;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --success: #16a34a;
-  --success-foreground: #ffffff;
-  --warning: #d97706;
-  --warning-foreground: #ffffff;
-  --info: #2563eb;
-  --info-foreground: #ffffff;
-  --surface: #f4f4f5;
-  --surface-raised: #ffffff;
-  --overlay: rgb(0 0 0 / 0.1);
-  --border: #e4e4e7;
-  --input: #e4e4e7;
-  --ring: #15803d;
-}
-
-/* =========================================
-   BLUE — классическая теме IDE (Remix, VS Code)
-   ========================================= */
-[data-theme="blue"] {
-  --background: #fafafa;
-  --foreground: #18181b;
-  --card: #ffffff;
-  --card-foreground: #18181b;
-  --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #f4f4f5;
-  --accent-foreground: #2563eb;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --success: #16a34a;
-  --success-foreground: #ffffff;
-  --warning: #d97706;
-  --warning-foreground: #ffffff;
-  --info: #2563eb;
-  --info-foreground: #ffffff;
-  --surface: #f4f4f5;
-  --surface-raised: #ffffff;
-  --overlay: rgb(0 0 0 / 0.1);
-  --border: #e4e4e7;
-  --input: #e4e4e7;
-  --ring: #2563eb;
+[data-theme="dim"] {
+  --background: #3a3f52;
+  --foreground: #eef0f6;
+  --card: #444a5e;
+  --card-foreground: #eef0f6;
+  --popover: #444a5e;
+  --popover-foreground: #eef0f6;
+  --primary: #7dd3fc;
+  --primary-foreground: #0f1a2b;
+  --secondary: #4e5469;
+  --secondary-foreground: #eef0f6;
+  --muted: #4e5469;
+  --muted-foreground: #ccd0dc;
+  --accent: #4e5469;
+  --accent-foreground: #a5dcff;
+  --destructive: #fca5a5;
+  --destructive-foreground: #2a0e10;
+  --success: #86efac;
+  --success-foreground: #0f1a12;
+  --warning: #fcd34d;
+  --warning-foreground: #1f1600;
+  --info: #7dd3fc;
+  --info-foreground: #0f1a2b;
+  --surface: #444a5e;
+  --surface-raised: #4e5469;
+  --overlay: rgb(0 0 0 / 0.45);
+  --border: #5c6278;
+  --input: #5c6278;
+  --ring: #7dd3fc;
 }
 
 @theme inline {

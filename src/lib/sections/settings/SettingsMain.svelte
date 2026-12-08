@@ -8,6 +8,7 @@
     uiState,
     setFontSize,
     setTheme,
+    type ThemeName,
     FONT_MIN,
     FONT_MAX,
   } from "$lib/stores/uiStore.svelte";
@@ -19,6 +20,13 @@
    * values, so the interface looks right before Settings has ever been opened.
    */
   const theme = $derived(uiState.theme);
+
+  /** The three themes, light to dark. */
+  const THEME_CHOICES: { id: ThemeName; label: string }[] = [
+    { id: 'light', label: 'Light' },
+    { id: 'dim', label: 'Dim' },
+    { id: 'dark', label: 'Dark' },
+  ];
   const fontSize = $derived(uiState.fontSize);
 
   /**
@@ -116,36 +124,15 @@
     <div class="space-y-2">
       <label class="font-medium text-foreground">{i18n.t('Theme')}</label>
       <div class="flex gap-2">
-        <button
-          class="px-4 py-2 rounded-md border border-border {theme === 'dark' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
-          onclick={() => setTheme('dark')}
-        >
-          {i18n.t('Dark')}
-        </button>
-        <button
-          class="px-4 py-2 rounded-md border border-border {theme === 'maroon' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
-          onclick={() => setTheme('maroon')}
-        >
-          {i18n.t('Maroon')}
-        </button>
-        <button
-          class="px-4 py-2 rounded-md border border-border {theme === 'light' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
-          onclick={() => setTheme('light')}
-        >
-          {i18n.t('Light')}
-        </button>
-        <button
-          class="px-4 py-2 rounded-md border border-border {theme === 'green' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
-          onclick={() => setTheme('green')}
-        >
-          {i18n.t('Green')}
-        </button>
-        <button
-          class="px-4 py-2 rounded-md border border-border {theme === 'blue' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
-          onclick={() => setTheme('blue')}
-        >
-          {i18n.t('Blue')}
-        </button>
+        {#each THEME_CHOICES as choice (choice.id)}
+          <button
+            class="px-4 py-2 rounded-md border border-border {theme === choice.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-secondary'}"
+            onclick={() => setTheme(choice.id)}
+            aria-pressed={theme === choice.id}
+          >
+            {i18n.t(choice.label)}
+          </button>
+        {/each}
       </div>
     </div>
 

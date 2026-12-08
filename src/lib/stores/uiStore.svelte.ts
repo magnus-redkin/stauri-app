@@ -27,8 +27,33 @@ export const FONT_MAX = 24;
 /** Default font size, in pixels. */
 export const FONT_DEFAULT = 17;
 
-export type ThemeName = 'maroon' | 'light' | 'dark' | 'green' | 'blue';
-const THEMES: ThemeName[] = ['maroon', 'light', 'dark', 'green', 'blue'];
+export type ThemeName = 'light' | 'dark' | 'dim';
+export const THEMES: ThemeName[] = ['light', 'dark', 'dim'];
+
+/**
+ * Themes that existed before the set was cut to three, and what they became.
+ *
+ * All four were light themes that differed only in the accent colour, so each
+ * maps to the light theme. Without this a user who had picked one of them would
+ * silently land on the default dark theme after the update.
+ */
+const LEGACY_THEMES: Record<string, ThemeName> = {
+  maroon: 'light',
+  green: 'light',
+  blue: 'light',
+};
+
+/**
+ * The theme a stored value stands for.
+ *
+ * @param saved - Value read from storage, possibly an old theme name or garbage.
+ * @returns A current theme; `dark` when the value means nothing.
+ */
+export function normalizeTheme(saved: string | null | undefined): ThemeName {
+  if (!saved) return 'dark';
+  if ((THEMES as string[]).includes(saved)) return saved as ThemeName;
+  return LEGACY_THEMES[saved] ?? 'dark';
+}
 
 export const uiState = $state({
   fontSize: FONT_DEFAULT,
@@ -75,7 +100,9 @@ export function loadUiPreferences(): void {
     }
     try {
       const saved = localStorage.getItem(THEME_KEY);
-      if (saved && (THEMES as string[]).includes(saved)) theme = saved as ThemeName;
+      theme = normalizeTheme(saved);
+      // An old name is rewritten once, so the migration does not run forever.
+      if (saved && saved !== theme) localStorage.setItem(THEME_KEY, theme);
     } catch {
       // Same as above.
     }
