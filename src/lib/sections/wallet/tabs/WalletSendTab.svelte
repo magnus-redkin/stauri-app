@@ -26,7 +26,10 @@
     backToForm,
     rememberPassword,
   } from '$lib/stores/sendStore.svelte';
-  import { ensAddressOf, ensGetName } from '$lib/status/wallet';
+  import { ensAddressOf, ensGetName, contactSharedAccounts } from '$lib/status/wallet';
+  import { chatsState } from '$lib/stores/chatsStore.svelte';
+  import { recipientCandidates, type SharedAccount } from '$lib/utils/recipients';
+  import PickDialog, { type PickItem } from '$lib/components/PickDialog.svelte';
   import { statusState } from '$lib/stores/statusStore.svelte';
   import { formatError } from '$lib/utils/errors';
   import { groupTokensForSending, checkAmountAgainstBalance } from '$lib/utils/tokens';
@@ -107,6 +110,82 @@
     } catch {
       // A missing name is the normal case, not an error.
     }
+  }
+
+  /** Whether the recipient list is open. */
+  let pickerOpen = $state(false);
+  /** Accounts each contact shared, by contact id; filled when the list first opens. */
+  let shared = $state(new Map<string, SharedAccount[]>());
+  let loadingShared = $state(false);
+
+  /** Mutual contacts: the only ones whose shared accounts are visible to us. */
+  const mutualContacts = $derived(chatsState.contacts.filter((c: any) => c?.mutual && !c?.blocked));
+
+  /**
+   * Fetches the accounts the mutual contacts shared, once per contact.
+   *
+   * @remarks
+   * Runs when the list opens, not when the tab opens: a request per contact is
+   * cheap but not free, and most transfers are typed or pasted. A failed request
+   * counts as "shared nothing" — the contact then shows with its reason instead of
+   * the list hanging on one unreachable profile.
+   */
+  async function loadShared() {
+    const missing = mutualContacts.filter((c: any) => !shared.has(c.id));
+    if (missing.length === 0 || !statusState.backendRunning) return;
+    loadingShared = true;
+    const results = await Promise.allSettled(missing.map((c: any) => contactSharedAccounts(c.id)));
+    const next = new Map(shared);
+    missing.forEach((c: any, i: number) => {
+      const r = results[i];
+      next.set(c.id, r.status === 'fulfilled' ? r.value : []);
+    });
+    shared = next;
+    loadingShared = false;
+  }
+
+  const candidates = $derived(
+    recipientCandidates(walletState.accounts, walletState.address, chatsState.contacts, shared)
+  );
+
+  const pickItems = $derived<PickItem[]>(
+    candidates.map((c) => ({
+      id: c.id,
+      title: c.title,
+      subtitle: c.subtitle,
+      disabled: !c.value,
+      hint: c.reason === 'no-address' ? i18n.t('Has not shared a wallet address') : undefined,
+      group: c.kind === 'own' ? i18n.t('My accounts') : i18n.t('Contacts'),
+    }))
+  );
+
+  function openPicker() {
+    pickerOpen = true;
+    void loadShared();
+  }
+
+  /**
+   * Right click in the field opens the list, as in a chat.
+   *
+   * @remarks
+   * With text selected in the field, or with Shift held, the native menu stays:
+   * cutting and copying an address are still needed. Ctrl+V pastes either way.
+   */
+  function onFieldContextMenu(e: MouseEvent) {
+    const el = e.currentTarget as HTMLInputElement;
+    if (e.shiftKey || el.selectionStart !== el.selectionEnd) return;
+    e.preventDefault();
+    openPicker();
+  }
+
+  /** Puts the picked address or name into the field and checks it like typed input. */
+  function pickRecipient(item: PickItem) {
+    const c = candidates.find((x) => x.id === item.id);
+    if (!c?.value) return;
+    toAddress = c.value;
+    pickerOpen = false;
+    void resolveEns();
+    void lookupName();
   }
 
   /** Recipient address actually sent to: the resolved name, or the entered `0x` address. */
@@ -246,14 +325,30 @@
 
       <div>
         <label class="text-sm font-medium" for="send-to">{i18n.t('To')}</label>
-        <input
-          id="send-to"
-          bind:value={toAddress}
-          onblur={() => { resolveEns(); lookupName(); }}
-          placeholder="0x... or name.eth"
-          spellcheck="false"
-          class="w-full h-10 border border-input rounded-md px-3 mt-1 bg-background font-mono text-sm"
-        />
+        <!--
+          "⋯" opens the list of own accounts and contacts, the same dialog a chat uses
+          to forward a message; right click in the field does the same.
+        -->
+        <div class="relative mt-1">
+          <input
+            id="send-to"
+            bind:value={toAddress}
+            onblur={() => { resolveEns(); lookupName(); }}
+            oncontextmenu={onFieldContextMenu}
+            placeholder="0x... or name.eth"
+            spellcheck="false"
+            class="w-full h-10 border border-input rounded-md pl-3 pr-10 bg-background font-mono text-sm"
+          />
+          <button
+            type="button"
+            onclick={openPicker}
+            class="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground hover:text-foreground"
+            aria-label={i18n.t('Choose a recipient')}
+            aria-haspopup="dialog"
+          >
+            ⋯
+          </button>
+        </div>
 
         <!--
           The resolved address appears before confirmation is pressed: a name can be
@@ -447,3 +542,14 @@
     </div>
   {/if}
 </div>
+
+{#if pickerOpen}
+  <PickDialog
+    title={i18n.t('Choose a recipient')}
+    items={pickItems}
+    loading={loadingShared}
+    emptyText={i18n.t('No accounts or contacts to send to')}
+    onPick={pickRecipient}
+    onClose={() => (pickerOpen = false)}
+  />
+{/if}

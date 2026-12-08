@@ -673,3 +673,30 @@ export async function getTokenPrices(
   }
   return flat;
 }
+
+/**
+ * Wallet accounts a contact shared in their profile.
+ *
+ * @param contactId - The contact's public key.
+ * @returns The shared accounts; empty when the contact shared none.
+ * @remarks
+ * `wakuext_getProfileShowcaseForContact(contactId, validate)`. A contact's chat
+ * key is not a wallet address, so this is one of the two ways status-go knows
+ * where to send money to a contact (the other is a verified ENS name).
+ * `validate = false`: validation re-checks ownership proofs over the network,
+ * which a recipient list does not need to open.
+ */
+export async function contactSharedAccounts(
+  contactId: string
+): Promise<Array<{ address: string; name?: string }>> {
+  const res = await statusFetch<{ result?: { accounts?: Array<{ address: string; name?: string }> } | null }>(
+    'CallRPC',
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'wakuext_getProfileShowcaseForContact',
+      params: [contactId, false],
+    }
+  );
+  return (res.result?.accounts ?? []).filter((a) => a && typeof a.address === 'string' && a.address);
+}
