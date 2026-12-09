@@ -1,6 +1,6 @@
 {
   "name": "stauri",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Stauri - lightweight Status client",
   "type": "module",
   "packageManager": "pnpm@10.34.9",

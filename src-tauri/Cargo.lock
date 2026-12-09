@@ -5154,7 +5154,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-app"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "aes-gcm",
  "android_logger",
