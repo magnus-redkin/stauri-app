@@ -36,7 +36,7 @@ env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH <command>
 
 A strict Stauri build is **plain upstream**: no patches of ours.
 
-- Pinned commit: `dc85256` (`develop`, tested) — it contains the merged
+- Pinned commit: `5b5dca4b3` (`develop`, tested) — it contains the merged
   [status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106),
   which added `CloseAccounts`.
 
@@ -55,7 +55,7 @@ Stauri-specific.
 ```bash
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout dc85256   # tested commit; includes #8106 (CloseAccounts)
+git checkout 5b5dca4b3   # tested commit; includes #8106 (CloseAccounts)
 
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' --command make statusgo-shared-library

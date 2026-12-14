@@ -13,7 +13,7 @@ command starts the app, one test run covers the logic.
 
 ## On top of `status-go`
 
-The engine is **vanilla upstream** `status-go`, pinned at commit `dc85256`. There is no
+The engine is **vanilla upstream** `status-go`, pinned at commit `5b5dca4b3`. There is no
 fork and no patch of ours any more: the one change Stauri needed — `CloseAccounts`, so a
 host can reopen the account database when it switches networks — was accepted upstream in
 [status-im/status-go#8106](https://github.com/status-im/status-go/pull/8106). Nothing in
@@ -149,7 +149,7 @@ top. Full instructions: [docs/BUILDING.md](docs/BUILDING.md).
 ```bash
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout dc85256            # includes #8106 (CloseAccounts)
+git checkout 5b5dca4b3            # includes #8106 (CloseAccounts)
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' \
   --command make statusgo-shared-library

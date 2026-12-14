@@ -54,7 +54,7 @@ The price, accepted deliberately:
    `libsds.so`.
 
 **The backend version.** The library is built from `~/ETH/github.status-go`
-(the tested commit `dc85256`, see `docs/BUILDING.md`). The set of RPC
+(the tested commit `5b5dca4b3`, see `docs/BUILDING.md`). The set of RPC
 methods depends on the version, so signatures should be checked against the
 sources of that build, or better — with a request to the running app.
 

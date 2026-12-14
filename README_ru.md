@@ -14,7 +14,7 @@ Rust-код работает на десктопе и на Android. Интерф
 
 ## Поверх `status-go`
 
-Движок — **ванильный upstream** `status-go`, закреплённый на коммите `dc85256`.
+Движок — **ванильный upstream** `status-go`, закреплённый на коммите `5b5dca4b3`.
 Ни форка, ни нашего патча больше нет: единственное нужное Stauri изменение —
 `CloseAccounts`, позволяющий хосту заново открыть базу аккаунтов при смене сети —
 принято в upstream в
@@ -162,7 +162,7 @@ Logos, — в [`docs/ru/comparison.md`](docs/ru/comparison.md).
 ```bash
 git clone https://github.com/status-im/status-go.git ~/ETH/github.status-go
 cd ~/ETH/github.status-go
-git checkout dc85256            # содержит #8106 (CloseAccounts)
+git checkout 5b5dca4b3            # содержит #8106 (CloseAccounts)
 env -u CGO_LDFLAGS -u CGO_CFLAGS -u LD_LIBRARY_PATH -u LIBRARY_PATH \
   nix develop --extra-experimental-features 'nix-command flakes' \
   --command make statusgo-shared-library
