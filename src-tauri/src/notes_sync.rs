@@ -108,12 +108,44 @@ async fn chat_messages(chat_id: &str) -> AppResult<Vec<Value>> {
         .unwrap_or_default())
 }
 
-async fn fetch_history(chat_id: &str) {
-    // A failed history request is not fatal: the live stream may still deliver, and
-    // the next pull tries again.
-    if let Err(e) = rpc("wakuext_fetchMessages", json!([{ "id": chat_id }])).await {
-        tracing::warn!(chat = %chat_id, error = %e.message, "notes: history request failed");
+/// Asks the mailserver for older messages. Does not wait for the answer.
+///
+/// @remarks
+/// The request itself is a network round trip, and its completion only means the
+/// request was sent: messages arrive later, as signals. Awaiting it therefore
+/// bought nothing while holding the plugin's opening for seconds. The pull reads
+/// the local history at once; what the request brings shows up on the next pull.
+fn fetch_history(chat_id: &str) {
+    let chat = chat_id.to_string();
+    tokio::spawn(async move {
+        if let Err(e) = rpc("wakuext_fetchMessages", json!([{ "id": chat }])).await {
+            tracing::warn!(chat = %chat, error = %e.message, "notes: history request failed");
+        }
+    });
+}
+
+/// Community and its channel, resolved once per profile.
+///
+/// @remarks
+/// Resolving goes to the network (`wakuext_fetchCommunity` with
+/// `waitForResponse`), so doing it on every open held the plugin for seconds for
+/// an answer that cannot change while the profile stays signed in. The pair is
+/// remembered and reused; a failed resolution is not cached.
+static RESOLVED: std::sync::Mutex<Option<(String, String, String)>> =
+    std::sync::Mutex::new(None);
+
+async fn resolved_transport(key: &str, topic: &str) -> AppResult<(String, String)> {
+    if let Some((cached_key, community, chat)) = RESOLVED.lock().ok().and_then(|g| g.clone())
+        && cached_key == key
+    {
+        return Ok((community, chat));
     }
+    let community = ensure_community(topic).await?;
+    let chat = channel_id(&community).await?;
+    if let Ok(mut guard) = RESOLVED.lock() {
+        *guard = Some((key.to_string(), community.clone(), chat.clone()));
+    }
+    Ok((community, chat))
 }
 
 async fn public_key() -> AppResult<String> {
@@ -129,7 +161,7 @@ async fn public_key() -> AppResult<String> {
 /// chat has no pointer yet.
 async fn ensure_community(topic: &str) -> AppResult<String> {
     rpc("wakuext_createPublicChat", json!([{ "id": topic }])).await?;
-    fetch_history(topic).await;
+    fetch_history(topic);
     let messages = chat_messages(topic).await?;
     if let Some(id) = pointer_in(&messages) {
         return Ok(id);
@@ -230,8 +262,7 @@ pub(crate) async fn flush_store(store: &Store) -> AppResult<usize> {
     }
     let key = public_key().await?;
     let topic = topic_for(&key);
-    let community = ensure_community(&topic).await?;
-    let chat = channel_id(&community).await?;
+    let (community, chat) = resolved_transport(&key, &topic).await?;
 
     let mut sent = Vec::new();
     let mut failure = None;
@@ -271,9 +302,8 @@ pub async fn flush() -> AppResult<usize> {
 pub async fn pull(store: &Store) -> AppResult<SyncReport> {
     let key = public_key().await?;
     let topic = topic_for(&key);
-    let community = ensure_community(&topic).await?;
-    let chat = channel_id(&community).await?;
-    fetch_history(&chat).await;
+    let (community, chat) = resolved_transport(&key, &topic).await?;
+    fetch_history(&chat);
     let messages = chat_messages(&chat).await?;
 
     let known: std::collections::HashSet<(String, u64, String)> = store

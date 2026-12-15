@@ -43,7 +43,9 @@
   import JoinInvitePanel from './JoinInvitePanel.svelte';
   import CreateChannelPanel from './CreateChannelPanel.svelte';
   import ContactsSearchPanel from './ContactsSearchPanel.svelte';
-  import MessageMenu, { type MenuItem } from './MessageMenu.svelte';
+  import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
+  import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+  import { buildMenu } from '$lib/utils/contextMenu';
   import type { ChatItem } from './ChatLeft.svelte';
   import ForwardDialog from './ForwardDialog.svelte';
 
@@ -275,6 +277,15 @@
 
   /** Message whose menu is open, and the point the menu stands at. */
   let menu = $state<{ msg: any; x: number; y: number } | null>(null);
+  /**
+   * Message marked by "Select", or `null`.
+   *
+   * A visual frame only: working with the selected message (group actions,
+   * quoting) comes with the plugins that are not written yet.
+   */
+  let selectedMsgId = $state<string | null>(null);
+  /** Message awaiting a delete confirmation, and whether it can go to everyone. */
+  let deleteTarget = $state<{ msg: any; canEveryone: boolean } | null>(null);
   /** Message being edited in the composer, or `null`. */
   let editing = $state<any | null>(null);
   /** Message being forwarded, or `null`. */
@@ -314,25 +325,24 @@
 
   /** Actions offered for a message; only those status-go would accept. */
   function menuItems(msg: any): MenuItem[] {
-    const items: MenuItem[] = [];
     const myKey = statusState.publicKey;
+    const extras: MenuItem[] = [];
     if (canWrite && canEditMessage(msg, myKey)) {
-      items.push({ label: i18n.t('Edit'), onSelect: () => startEdit(msg) });
-    }
-    if (msg.text) {
-      items.push({ label: i18n.t('Copy'), onSelect: () => copyText(msg) });
-      if (targets.length > 0) items.push({ label: i18n.t('Forward'), onSelect: () => (forwarding = msg) });
+      extras.push({ label: i18n.t('Edit'), onSelect: () => startEdit(msg) });
     }
     if (chatsState.selected?.type === 'community') {
-      items.push({ label: i18n.t('Copy link'), onSelect: copyPostLink });
+      extras.push({ label: i18n.t('Copy link'), onSelect: copyPostLink });
     }
     const mode = deleteMode(msg, myKey, canModerate);
-    if (mode === 'everyone') {
-      items.push({ label: i18n.t('Delete'), destructive: true, onSelect: () => removeMessage(msg, 'everyone') });
-    } else if (mode === 'me') {
-      items.push({ label: i18n.t('Delete for me'), destructive: true, onSelect: () => removeMessage(msg, 'me') });
-    }
-    return items;
+    return buildMenu({
+      copy: msg.text ? () => copyText(msg) : undefined,
+      select: () => (selectedMsgId = selectedMsgId === msg.id ? null : msg.id),
+      send: targets.length > 0 ? () => (forwarding = msg) : undefined,
+      extras,
+      remove: mode
+        ? { onSelect: () => (deleteTarget = { msg, canEveryone: mode === 'everyone' }) }
+        : undefined,
+    });
   }
 
   async function copyText(msg: any) {
@@ -396,21 +406,26 @@
     if (!(await commitEdit(msg, text))) inputText = text;
   }
 
-  /** Deletes a message for everyone or hides it on this profile, after a confirmation. */
+  /**
+   * Deletes a message for everyone or hides it on this profile.
+   *
+   * @param msg - Message to delete.
+   * @param mode - `everyone` when status-go allows a remote deletion, `me` otherwise.
+   * @remarks
+   * The confirmation is a dialog with a "Delete for everyone" tick (see
+   * `deleteTarget`), not two menu items: the menu says "Delete", and how far the
+   * deletion reaches is a decision made once, right before it happens.
+   */
   async function removeMessage(msg: any, mode: 'everyone' | 'me') {
     const chat = chatsState.selected;
     if (!chat) return;
-    const question =
-      mode === 'everyone'
-        ? i18n.t('Delete this message for everyone?')
-        : i18n.t('Delete this message on your devices? Others will still see it.');
-    if (!window.confirm(question)) return;
     try {
       if (mode === 'everyone') await deleteMessageForEveryone(msg.id);
       else await deleteMessageForMe(chat.id, msg.id);
       messages = messages.filter((m) => m.id !== msg.id);
       if (openPostId === msg.id) openPostId = null;
       if (editing?.id === msg.id) cancelEdit();
+      if (selectedMsgId === msg.id) selectedMsgId = null;
       scenarioLog('message-menu', `deleted-${mode}`, { message: short(msg.id) });
     } catch (e) {
       error(`[chat] delete ${msg.id} failed`, e);
@@ -491,21 +506,28 @@
    * and tries to open a Telegram link in Telegram itself.
    */
   /**
-   * Opens a link from a feed entry in the system browser.
+   * Opens a link from a feed entry in the system browser, or folds the entry back.
    *
-   * @param e - Click event inside the rendered entry.
+   * @param e - Click inside the rendered entry.
+   * @param key - Feed entry key, the same one `expandedItems` holds.
    * @remarks
    * The entry is rendered with `{@html}` from Rust-generated, sanitised markup, so
    * its links are ordinary `<a>` elements; letting the webview navigate would open
    * the page inside the app window, which a Tauri window does not expect. The href
    * is handed to `open_external`, which checks the scheme again.
+   *
+   * A click anywhere else folds the entry: the same click that opened it closes it,
+   * with no separate "show less" control to look for.
    */
-  function handleFeedLink(e: MouseEvent) {
+  function onFeedEntryClick(e: MouseEvent, key: string) {
     const anchor = (e.target as HTMLElement | null)?.closest?.('a');
-    if (!anchor) return;
-    const href = anchor.getAttribute('href') || '';
-    e.preventDefault();
-    if (href) void openExternal(href);
+    if (anchor) {
+      e.preventDefault();
+      const href = anchor.getAttribute('href') || '';
+      if (href) void openExternal(href);
+      return;
+    }
+    toggleItem(key);
   }
 
   async function openExternal(url: string) {
@@ -610,6 +632,16 @@
     const url = chat.sourceUrl || chat.id.replace(/^feed:/, '');
     return feedsState.subscriptions.get(url) ?? null;
   });
+
+  /**
+   * Heading of every entry in the open feed: the channel name.
+   *
+   * @remarks
+   * An entry's own title is usually its first line, and a feed repeats it under
+   * every item; the channel name is what tells one source from another. The line
+   * stays the same for all entries on purpose.
+   */
+  const feedName = $derived(feed?.title || chatsState.selected?.name || '');
 
   /**
    * Refetches the open subscription when its stored items are old.
@@ -995,43 +1027,62 @@
               <div class="p-3 rounded-md bg-secondary/40">
                 {#if item.summary}
                   <!--
-                    Collapsed: plain text clamped to four lines, as a button. Expanded:
-                    the entry's own formatting — paragraphs, emphasis, lists, links.
-                    The HTML comes from `html_to_safe_html` in Rust: only a fixed set
-                    of tags, every text character escaped, images dropped. Links open
-                    through the Rust command, not inside the window.
+                    Collapsed: plain text clamped to four lines. Expanded: the entry's
+                    own formatting — paragraphs, emphasis, lists, links. The HTML comes
+                    from `html_to_safe_html` in Rust: only a fixed set of tags, every
+                    text character escaped, images dropped. Links open through the Rust
+                    command, not inside the window.
+
+                    One click opens the entry, the next closes it; a "show more" link
+                    below would be a second control for what the entry itself already
+                    offers, so there is none.
                   -->
+                  <div class="text-sm font-medium text-foreground">{feedName}</div>
                   {#if open}
-                    <div class="text-sm font-medium text-foreground">{item.title}</div>
                     <div
                       class="text-sm leading-relaxed mt-1 break-words [&_p]:mb-2 [&_p:last-child]:mb-0 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:mb-0.5 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:bg-secondary [&_code]:px-1 [&_code]:rounded"
-                      onclick={handleFeedLink}
+                      role="button"
+                      tabindex="0"
+                      aria-expanded={true}
+                      onclick={(e) => onFeedEntryClick(e, key)}
+                      onkeydown={(e) => {
+                        if ((e.target as HTMLElement)?.closest?.('a')) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleItem(key);
+                        }
+                      }}
                     >
                       <!-- eslint-disable-next-line svelte/no-at-html-tags -- feed HTML is sanitised by html_to_safe_html in Rust -->
                       {@html item.html || item.summary}
                     </div>
-                    <button
-                      onclick={() => toggleItem(key)}
-                      class="text-xs text-primary mt-1 hover:underline"
-                      aria-expanded={true}
-                    >
-                      {i18n.t('Show less')}
-                    </button>
                   {:else}
-                    <button
-                      onclick={() => toggleItem(key)}
-                      class="w-full text-left"
+                    <!--
+                      A `div`, not a `<button>`: WebKitGTK (the app's engine) lays out a
+                      button whose only child is a `-webkit-box` clamp using the
+                      *unclamped* height, so the collapsed entry kept the height of the
+                      expanded text and left a large blank below itself. A div with
+                      `role="button"` lays out correctly — measured in WebKit and in
+                      Chromium.
+                    -->
+                    <div
+                      class="text-sm text-muted-foreground mt-1 line-clamp-4 whitespace-pre-line break-words"
+                      role="button"
+                      tabindex="0"
                       aria-expanded={false}
+                      onclick={() => toggleItem(key)}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleItem(key);
+                        }
+                      }}
                     >
-                      <div class="text-sm font-medium text-foreground">{item.title}</div>
-                      <div class="text-sm text-muted-foreground mt-1 line-clamp-4 whitespace-pre-line break-words">
-                        {item.summary}
-                      </div>
-                      <div class="text-[0.625rem] text-primary mt-1">{i18n.t('Show more')}</div>
-                    </button>
+                      {item.summary}
+                    </div>
                   {/if}
                 {:else}
-                  <div class="text-sm font-medium text-foreground">{item.title}</div>
+                  <div class="text-sm font-medium text-foreground">{feedName}</div>
                 {/if}
 
                 <div class="flex items-center gap-2 mt-2">
@@ -1114,7 +1165,7 @@
                   <!-- Right click opens the message menu; the "⋯" button is its keyboard- and touch-reachable twin. -->
                   <!-- svelte-ignore a11y_no_static_element_interactions -->
                   <div
-                    class="group relative w-3/4 rounded-lg px-3 py-2 bg-secondary/50 text-sm {editing?.id === msg.id ? 'ring-2 ring-primary/60' : ''}"
+                    class="group relative w-3/4 rounded-lg px-3 py-2 bg-secondary/50 text-sm {editing?.id === msg.id ? 'ring-2 ring-primary/60' : ''} {selectedMsgId === msg.id ? 'ring-2 ring-primary' : ''}"
                     oncontextmenu={(e) => openMenuAtPointer(e, msg)}
                   >
                     <div class="flex items-start justify-between gap-2 mb-0.5">
@@ -1151,7 +1202,7 @@
               <!-- Right click opens the message menu; the "⋯" button is its keyboard- and touch-reachable twin. -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
-                class="group rounded-lg border border-border/60 bg-card px-3 py-2 shadow-sm space-y-1 {editing?.id === post.id ? 'ring-2 ring-primary/60' : ''}"
+                class="group rounded-lg border border-border/60 bg-card px-3 py-2 shadow-sm space-y-1 {editing?.id === post.id ? 'ring-2 ring-primary/60' : ''} {selectedMsgId === post.id ? 'ring-2 ring-primary' : ''}"
                 oncontextmenu={(e) => openMenuAtPointer(e, post)}
               >
   <div class="text-sm">
@@ -1202,7 +1253,7 @@
                       <!-- Right click opens the message menu; the "⋯" button is its keyboard- and touch-reachable twin. -->
                       <!-- svelte-ignore a11y_no_static_element_interactions -->
                       <div
-                        class="group flex gap-2 text-sm rounded-md {editing?.id === reply.id ? 'ring-2 ring-primary/60' : ''}"
+                        class="group flex gap-2 text-sm rounded-md {editing?.id === reply.id ? 'ring-2 ring-primary/60' : ''} {selectedMsgId === reply.id ? 'ring-2 ring-primary' : ''}"
                         oncontextmenu={(e) => {
                           e.stopPropagation();
                           openMenuAtPointer(e, reply);
@@ -1315,7 +1366,33 @@
 </div>
 
 {#if menu}
-  <MessageMenu x={menu.x} y={menu.y} items={menuItems(menu.msg)} onClose={() => (menu = null)} />
+  <ContextMenu
+    x={menu.x}
+    y={menu.y}
+    items={menuItems(menu.msg)}
+    label={i18n.t('Message actions')}
+    onClose={() => (menu = null)}
+  />
+{/if}
+
+{#if deleteTarget}
+  <ConfirmDialog
+    title={i18n.t('Delete message?')}
+    message={deleteTarget.canEveryone
+      ? i18n.t('The message disappears for everyone in this conversation.')
+      : i18n.t('The message disappears on your devices only. Others will still see it.')}
+    checkbox={deleteTarget.canEveryone
+      ? { label: i18n.t('Delete for everyone'), checked: false }
+      : undefined}
+    confirmLabel={i18n.t('Delete')}
+    destructive={true}
+    onConfirm={(everywhere) => {
+      const target = deleteTarget;
+      deleteTarget = null;
+      if (target) void removeMessage(target.msg, everywhere ? 'everyone' : 'me');
+    }}
+    onCancel={() => (deleteTarget = null)}
+  />
 {/if}
 
 {#if forwarding}

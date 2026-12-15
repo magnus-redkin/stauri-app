@@ -592,5 +592,15 @@
   "Failed to check the name": "No se pudo comprobar el nombre",
   "Checking the price…": "Comprobando el precio…",
   "A dApp asks to connect to your wallet": "Una dApp pide conectarse a tu monedero",
-  "Allow": "Permitir"
+  "Allow": "Permitir",
+  "My address on the network": "Mi dirección en la red",
+  "Search contact": "Buscar contacto",
+  "Actions": "Acciones",
+  "Select": "Seleccionar",
+  "Delete message?": "¿Eliminar el mensaje?",
+  "The message disappears for everyone in this conversation.": "El mensaje desaparece para todos en esta conversación.",
+  "The message disappears on your devices only. Others will still see it.": "El mensaje desaparece solo en tus dispositivos; los demás lo seguirán viendo.",
+  "Delete for everyone": "Eliminar para todos",
+  "Choose from list": "Elegir de la lista",
+  "Name or address": "Nombre o dirección"
 }

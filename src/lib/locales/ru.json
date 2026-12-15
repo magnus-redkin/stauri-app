@@ -592,5 +592,15 @@
   "Failed to check the name": "Не удалось проверить имя",
   "Checking the price…": "Проверка цены…",
   "A dApp asks to connect to your wallet": "dApp просит подключиться к кошельку",
-  "Allow": "Разрешить"
+  "Allow": "Разрешить",
+  "My address on the network": "Мой адрес в сети",
+  "Search contact": "Поиск контакта",
+  "Actions": "Действия",
+  "Select": "Выделить",
+  "Delete message?": "Удалить сообщение?",
+  "The message disappears for everyone in this conversation.": "Сообщение исчезнет у всех в этом разговоре.",
+  "The message disappears on your devices only. Others will still see it.": "Сообщение исчезнет только на ваших устройствах, остальные его увидят.",
+  "Delete for everyone": "Удалить у всех",
+  "Choose from list": "Выбрать из списка",
+  "Name or address": "Имя или адрес"
 }

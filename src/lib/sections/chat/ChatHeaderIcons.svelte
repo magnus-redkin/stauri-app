@@ -10,10 +10,10 @@
   import { setRightPanel } from '$lib/stores/chatsStore.svelte';
 
   const icons = [
-    { mode: 'contactInvite', label: 'Invite a contact', path: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6' },
+    { mode: 'contactInvite', label: 'My address on the network', path: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6' },
     { mode: 'joinInvite', label: 'Join by invite', path: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' },
     { mode: 'newChannel', label: '+ New channel', path: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z' },
-    { mode: 'contacts', label: 'Search contacts and channels', path: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M21 21l-4.3-4.3' },
+    { mode: 'contacts', label: 'Search contact', path: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M21 21l-4.3-4.3' },
   ] as const;
 </script>
 

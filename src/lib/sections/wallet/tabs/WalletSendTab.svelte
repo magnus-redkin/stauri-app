@@ -30,6 +30,7 @@
   import { chatsState } from '$lib/stores/chatsStore.svelte';
   import { recipientCandidates, type SharedAccount } from '$lib/utils/recipients';
   import PickDialog, { type PickItem } from '$lib/components/PickDialog.svelte';
+  import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
   import { statusState } from '$lib/stores/statusStore.svelte';
   import { formatError } from '$lib/utils/errors';
   import { groupTokensForSending, checkAmountAgainstBalance } from '$lib/utils/tokens';
@@ -165,17 +166,52 @@
   }
 
   /**
-   * Right click in the field opens the list, as in a chat.
+   * Right click in the field opens the menu: pick from the list, or paste, or
+   * keep typing by hand.
    *
    * @remarks
    * With text selected in the field, or with Shift held, the native menu stays:
    * cutting and copying an address are still needed. Ctrl+V pastes either way.
    */
+  let fieldMenu = $state<{ x: number; y: number } | null>(null);
+
   function onFieldContextMenu(e: MouseEvent) {
     const el = e.currentTarget as HTMLInputElement;
     if (e.shiftKey || el.selectionStart !== el.selectionEnd) return;
     e.preventDefault();
-    openPicker();
+    fieldMenu = { x: e.clientX, y: e.clientY };
+  }
+
+  /** Puts the clipboard contents into the field and resolves it like typed text. */
+  async function pasteRecipient() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) return;
+      toAddress = text.trim();
+      void resolveEns();
+      void lookupName();
+    } catch (e) {
+      // A refused clipboard (no permission, no clipboard on the device) leaves the
+      // field as it was: typing or Ctrl+V still works.
+      console.warn('[send] clipboard read failed', e);
+    }
+  }
+
+  /** Actions of the "To" field: the list of recipients, or paste, or copy. */
+  function fieldMenuItems(): MenuItem[] {
+    const items: MenuItem[] = [
+      { label: i18n.t('Choose from list'), onSelect: openPicker },
+      { label: i18n.t('Paste'), onSelect: () => void pasteRecipient() },
+    ];
+    if (toAddress.trim()) {
+      items.push({
+        label: i18n.t('Copy'),
+        onSelect: () => {
+          navigator.clipboard.writeText(toAddress.trim()).catch(() => {});
+        },
+      });
+    }
+    return items;
   }
 
   /** Puts the picked address or name into the field and checks it like typed input. */
@@ -542,6 +578,15 @@
     </div>
   {/if}
 </div>
+
+{#if fieldMenu}
+  <ContextMenu
+    x={fieldMenu.x}
+    y={fieldMenu.y}
+    items={fieldMenuItems()}
+    onClose={() => (fieldMenu = null)}
+  />
+{/if}
 
 {#if pickerOpen}
   <PickDialog

@@ -11,8 +11,13 @@
 //
 // The file list mirrors DOC_WHITELIST in src-tauri/src/dapp.rs: a document added there
 // must be added here too.
+//
+// Only files whose content changed are written. `vite dev` runs this script on every
+// start, and rewriting eight identical copies (plus their pages) on each start printed
+// a list that looked like work and, worse, touched timestamps in the watched tree for
+// no reason.
 
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,12 +34,40 @@ const FILES = [
   'en/comparison.md',
 ];
 
+/** Whether two paths already hold the same bytes. A missing file counts as different. */
+function sameBytes(a, b) {
+  try {
+    return readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
+/** Copies a file only when its content differs; returns whether anything was written. */
+function copyIfChanged(src, dest) {
+  if (sameBytes(src, dest)) return false;
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(src, dest);
+  return true;
+}
+
+/** Writes text only when the target does not already hold it. */
+function writeIfChanged(dest, text) {
+  try {
+    if (readFileSync(dest, 'utf8') === text) return false;
+  } catch {
+    // Missing file: fall through and write it.
+  }
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, text);
+  return true;
+}
+
+let changed = 0;
+
 for (const file of FILES) {
   const src = join(ROOT, 'docs', file);
   const targetDir = join(ROOT, 'static', 'docs', dirname(file));
-  mkdirSync(targetDir, { recursive: true });
-  cpSync(src, join(ROOT, 'static', 'docs', file));
-
   const stem = basename(file, '.md');
   const html = `<!doctype html>
 <html lang="en">
@@ -50,16 +83,27 @@ for (const file of FILES) {
 </body>
 </html>
 `;
-  writeFileSync(join(targetDir, `${stem}.html`), html);
-  console.log(`  ${file.replace(/\.md$/, '.html')}`);
+
+  const copied = copyIfChanged(src, join(ROOT, 'static', 'docs', file));
+  const pageWritten = writeIfChanged(join(targetDir, `${stem}.html`), html);
+  if (copied || pageWritten) {
+    changed++;
+    console.log(`  ${file.replace(/\.md$/, '.html')}`);
+  }
 }
 
 // Images the documents reference by a `/docs/…` path. They live next to the
 // sources in `docs/` and are copied wholesale: a document that names a missing
 // file then shows its alt text, and this loop stays one line long.
 for (const image of ['stauri_qr.png']) {
-  cpSync(join(ROOT, 'docs', image), join(ROOT, 'static', 'docs', image));
-  console.log(`  ${image}`);
+  if (copyIfChanged(join(ROOT, 'docs', image), join(ROOT, 'static', 'docs', image))) {
+    changed++;
+    console.log(`  ${image}`);
+  }
 }
 
-console.log(`synced ${FILES.length} documents into static/docs/`);
+console.log(
+  changed === 0
+    ? 'docs already up to date'
+    : `synced ${changed} changed file${changed === 1 ? '' : 's'} into static/docs/`
+);

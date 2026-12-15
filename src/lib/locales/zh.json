@@ -592,5 +592,15 @@
   "Failed to check the name": "无法检查名称",
   "Checking the price…": "正在检查价格…",
   "A dApp asks to connect to your wallet": "dApp 请求连接您的钱包",
-  "Allow": "允许"
+  "Allow": "允许",
+  "My address on the network": "我的网络地址",
+  "Search contact": "搜索联系人",
+  "Actions": "操作",
+  "Select": "选择",
+  "Delete message?": "删除消息？",
+  "The message disappears for everyone in this conversation.": "该消息将在此对话中向所有人消失。",
+  "The message disappears on your devices only. Others will still see it.": "该消息只会在你的设备上消失，其他人仍然能看到。",
+  "Delete for everyone": "为所有人删除",
+  "Choose from list": "从列表中选择",
+  "Name or address": "名称或地址"
 }

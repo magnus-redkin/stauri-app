@@ -31,12 +31,31 @@
   // button is pressed.
   const showRules = $derived(password.length > 0);
 
+  /** Bumped to move the focus back into the field that needs correcting. */
+  let passwordFocus = $state(0);
+  let confirmationFocus = $state(0);
+
+  /** Enter in the password field: move on to the repeat field when the password passes. */
+  function nextField() {
+    if (valid && !confirmation) {
+      confirmationFocus++;
+      return;
+    }
+    submit();
+  }
+
   function submit() {
     info(`[boot] create submit: passwordLength=${password.length}`);
     const { error } = checkNewPassword(password, confirmation);
     submitError = error;
     if (!error) onCreate();
-    else info(`[boot] create submit refused: ${error}`);
+    else {
+      info(`[boot] create submit refused: ${error}`);
+      // The cursor goes where the correction is: a weak password back to the first
+      // field, a mismatch to the repeat.
+      if (checkNewPassword(password, password).error) passwordFocus++;
+      else confirmationFocus++;
+    }
   }
 </script>
 
@@ -46,14 +65,16 @@
   <PasswordInput
     bind:value={password}
     placeholder={i18n.t('New Password')}
-    onEnter={submit}
+    onEnter={nextField}
     autofocus={true}
+    focusSignal={passwordFocus}
   />
 
   <PasswordInput
     bind:value={confirmation}
     placeholder={i18n.t('Confirm Password')}
     onEnter={submit}
+    focusSignal={confirmationFocus}
   />
 
   {#if showRules}

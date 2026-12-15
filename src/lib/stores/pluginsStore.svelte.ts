@@ -113,6 +113,17 @@ export async function applyUpdate(entry: DappEntry): Promise<void> {
 let notesPull: Promise<void> | null = null;
 
 /**
+ * How long opening a plugin waits for the notes sync, in milliseconds.
+ *
+ * @remarks
+ * The sync reaches the mailserver, and a slow answer once held the panel for
+ * about twelve seconds — on every open, not only the first. The pull is not
+ * cancelled: it finishes in the background and the next list call sees its
+ * records.
+ */
+const OPEN_PULL_BUDGET_MS = 2000;
+
+/**
  * Pulls the notes history, called when a Notes-capable plugin opens.
  *
  * On open rather than once per session: a note written on another device reaches
@@ -167,16 +178,25 @@ export async function openDapp(entry: DappEntry): Promise<void> {
       await invoke('open_dapp', { url: entry.url });
       return;
     }
-    // Fresh notes before the plugin reads them: its first `notes.list` must see
-    // what arrived while it was closed.
-    if (entry.permissions.includes('notes')) {
-      await pullNotes();
-    }
+    // The panel switches at once, with "Opening...": the previous plugin must not
+    // stay on screen while the page is fetched, and the notes pull below is
+    // allowed to take its time in the background.
     pluginsState.frameUrl = '';
-    pluginsState.frameUrl = withTheme(await invoke<string>('dapp_open', { id: entry.id }));
     pluginsState.selected = entry;
+    // Fresh notes before the plugin reads them: its first `notes.list` must see
+    // what arrived while it was closed. The wait is bounded; see
+    // `OPEN_PULL_BUDGET_MS`.
+    if (entry.permissions.includes('notes')) {
+      await Promise.race([
+        pullNotes(),
+        new Promise<void>((resolve) => setTimeout(resolve, OPEN_PULL_BUDGET_MS)),
+      ]);
+    }
+    pluginsState.frameUrl = withTheme(await invoke<string>('dapp_open', { id: entry.id }));
   } catch (e) {
     pluginsState.error = formatError(e);
+    // No half-open panel with a spinner that never ends.
+    closeDapp();
     warn(`[dapp] open ${entry.id} failed:`, e);
   }
 }

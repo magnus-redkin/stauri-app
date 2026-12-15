@@ -25,8 +25,9 @@
   }
 </script>
 
-<div class="flex-1 flex flex-col items-center justify-center p-6 gap-5 overflow-auto">
-  <h2 class="text-lg font-semibold text-foreground">{i18n.t('Invite a contact')}</h2>
+<!-- The padding above the title is shared by all four chat panels (p-6). -->
+<div class="flex-1 min-h-0 flex flex-col items-center p-6 gap-5 overflow-auto">
+  <h2 class="text-lg font-semibold text-foreground">{i18n.t('My address on the network')}</h2>
 
   {#if key}
     <QrCode value={key} size={220} />

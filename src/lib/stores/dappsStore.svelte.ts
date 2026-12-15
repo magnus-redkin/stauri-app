@@ -17,6 +17,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { warn } from "$lib/utils/log";
 import { formatError } from "$lib/utils/errors";
+import { closeDapp } from "$lib/stores/pluginsStore.svelte";
 
 /** Provider kind. The category is a string, as decided in the document. */
 export type ProviderKind = "communities" | "feed";
@@ -164,7 +165,19 @@ export const dappExamples: DappExample[] = [
   },
 ];
 
+/**
+ * Selects a built-in provider, or returns to the examples with `null`.
+ *
+ * @param kind - Provider to open.
+ * @remarks
+ * An open plugin is closed first. The panel renders the plugin before the
+ * provider, so without this a click on "Community directory" while Notes was
+ * open changed state nobody could see — the plugin stayed on screen, and the
+ * buttons looked dead until the dApps icon was pressed again (which closes the
+ * plugin itself).
+ */
 export function selectProvider(kind: ProviderKind | null) {
+  closeDapp();
   dappsState.active = kind;
 }
 

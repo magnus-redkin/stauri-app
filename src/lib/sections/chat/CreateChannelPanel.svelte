@@ -10,7 +10,7 @@
   import { setRightPanel } from '$lib/stores/chatsStore.svelte';
 </script>
 
-<div class="flex-1 flex flex-col items-center justify-center overflow-auto">
-  <h2 class="text-lg font-semibold text-foreground pt-6">{i18n.t('New channel')}</h2>
+<div class="flex-1 min-h-0 flex flex-col items-center p-6 gap-4 overflow-auto">
+  <h2 class="text-lg font-semibold text-foreground">{i18n.t('New channel')}</h2>
   <CreateChannelForm panel onDone={() => setRightPanel('chat')} />
 </div>

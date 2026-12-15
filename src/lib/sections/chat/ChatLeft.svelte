@@ -3,6 +3,9 @@
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
   import { chatsState, setSelectedChat, removeChat, setRightPanel } from '$lib/stores/chatsStore.svelte';
   import { removeFeed, feedChatItems } from '$lib/stores/feedsStore.svelte';
+  import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import { buildMenu } from '$lib/utils/contextMenu';
+  import { clipMessage } from '$lib/stores/roster.svelte';
 
   let { onSelectChat, compact = false }: { onSelectChat?: (chat: ChatItem) => void; compact?: boolean } = $props();
 
@@ -97,6 +100,27 @@
   /** Row awaiting removal confirmation. Removal is irreversible for history. */
   let confirmRemove = $state<ChatItem | null>(null);
 
+  /** Row whose context menu is open, and the point it stands at. */
+  let rowMenu = $state<{ item: ChatItem; x: number; y: number } | null>(null);
+  /** Row marked by "Select": a frame only, as on a message. */
+  let selectedRowId = $state<string | null>(null);
+
+  function openRowMenu(e: MouseEvent, item: ChatItem) {
+    e.preventDefault();
+    rowMenu = { item, x: e.clientX, y: e.clientY };
+  }
+
+  /** Standard actions for a chat or channel row. */
+  function rowMenuItems(item: ChatItem) {
+    return buildMenu({
+      copy: () => {
+        navigator.clipboard.writeText(item.name).catch(() => {});
+      },
+      select: () => (selectedRowId = selectedRowId === item.id ? null : item.id),
+      remove: { label: i18n.t('Remove from list'), onSelect: () => (confirmRemove = item) },
+    });
+  }
+
   async function doRemove() {
     const item = confirmRemove;
     if (!item) return;
@@ -127,16 +151,16 @@
         <button
    onclick={() => setRightPanel('contacts')}
           class="h-8 w-8 rounded-md hover:bg-secondary flex items-center justify-center"
-   title={i18n.t('Search contacts and channels')}
-   aria-label={i18n.t('Search contacts and channels')}
+   title={i18n.t('Search contact')}
+   aria-label={i18n.t('Search contact')}
  >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
  </button>
         <button
    onclick={() => setRightPanel('contactInvite')}
    class="h-8 w-8 rounded-md hover:bg-secondary flex items-center justify-center"
-   title={i18n.t('Invite a contact')}
-   aria-label={i18n.t('Invite a contact')}
+   title={i18n.t('My address on the network')}
+   aria-label={i18n.t('My address on the network')}
  >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/><path d="M19 8v6M16 11h6"/></svg>
  </button>
@@ -180,7 +204,8 @@
             <div class="group/row relative">
               <button
                 onclick={() => select(item)}
-                class="w-full text-left p-3 pr-8 rounded-md hover:bg-secondary transition-colors {chatsState.selected?.id === item.id ? 'bg-secondary' : ''}"
+                oncontextmenu={(e) => openRowMenu(e, item)}
+                class="w-full text-left p-3 pr-8 rounded-md hover:bg-secondary transition-colors {chatsState.selected?.id === item.id ? 'bg-secondary' : ''} {selectedRowId === item.id ? 'ring-2 ring-primary' : ''}"
               >
                 <div class="flex items-center gap-2">
                   {#if item.isPendingRequest}
@@ -205,7 +230,8 @@
                         </span>
                       {/if}
                     </div>
-                    <div class="text-xs text-muted-foreground truncate">{item.lastMessage || ''}</div>
+                    <!-- The second line is the beginning of the last message, not the address: see `roster`. -->
+                    <div class="text-xs text-muted-foreground truncate">{clipMessage(item.lastMessage)}</div>
                     {#if item.type === 'external' && item.source}
                       <!--
                         An external item always shows its origin; per
@@ -267,5 +293,14 @@
         </button>
       </div>
     </div>
+  {/if}
+
+  {#if rowMenu}
+    <ContextMenu
+      x={rowMenu.x}
+      y={rowMenu.y}
+      items={rowMenuItems(rowMenu.item)}
+      onClose={() => (rowMenu = null)}
+    />
   {/if}
 </div>

@@ -6,21 +6,32 @@
     placeholder = i18n.t('Password'),
     onEnter,
     autofocus = false,
+    focusSignal = 0,
     disabled = false
   }: {
     value: string;
     placeholder?: string;
     onEnter?: () => void;
     autofocus?: boolean;
+    /**
+     * Bumped by the caller to move the focus here again.
+     *
+     * @remarks
+     * A validation error leaves the cursor in whichever field it was in; the caller
+     * knows which field needs the correction and has no other way to point at it.
+     */
+    focusSignal?: number;
     disabled?: boolean;
   } = $props();
 
   let input: HTMLInputElement | undefined = $state();
 
   // The effect runs when `input` changes, that is, once the DOM node exists. The short
-  // delay lets Svelte finish rendering before focus is moved.
+  // delay lets Svelte finish rendering before focus is moved. `focusSignal` re-runs it
+  // on demand: a failed submit puts the cursor back into the field to correct.
   $effect(() => {
-    if (autofocus && input) {
+    const signal = focusSignal;
+    if ((autofocus || signal > 0) && input) {
       const timer = setTimeout(() => input?.focus(), 50);
       return () => clearTimeout(timer);
     }

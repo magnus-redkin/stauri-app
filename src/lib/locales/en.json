@@ -592,5 +592,15 @@
   "Failed to check the name": "Failed to check the name",
   "Checking the price…": "Checking the price…",
   "A dApp asks to connect to your wallet": "A dApp asks to connect to your wallet",
-  "Allow": "Allow"
+  "Allow": "Allow",
+  "My address on the network": "My address on the network",
+  "Search contact": "Search contact",
+  "Actions": "Actions",
+  "Select": "Select",
+  "Delete message?": "Delete message?",
+  "The message disappears for everyone in this conversation.": "The message disappears for everyone in this conversation.",
+  "The message disappears on your devices only. Others will still see it.": "The message disappears on your devices only. Others will still see it.",
+  "Delete for everyone": "Delete for everyone",
+  "Choose from list": "Choose from list",
+  "Name or address": "Name or address"
 }

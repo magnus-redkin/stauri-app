@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ChatMain from './ChatMain.svelte';
 import { chatsState } from '$lib/stores/chatsStore.svelte';
 import { statusState } from '$lib/stores/statusStore.svelte';
+import { feedsState } from '$lib/stores/feedsStore.svelte';
 import {
   getChatMessages,
   sendChatMessage,
@@ -183,8 +184,7 @@ describe('ChatMain: message menu', () => {
         { id: '0x01', clock: 1, text: 'mine', from: ME, contentType: 1 }
       )
     );
-    // happy-dom has no window.confirm; the component asks before deleting.
-    window.confirm = vi.fn(() => true);
+    // happy-dom has no window.confirm; deletions are confirmed by a dialog now.
   });
 
   afterEach(() => {
@@ -192,20 +192,31 @@ describe('ChatMain: message menu', () => {
     chatsState.items = [];
   });
 
-  it('own message: edit, copy, forward, delete for everyone', async () => {
+  it('own message: copy, select, send, edit, delete', async () => {
     render(ChatMain);
     await settle();
     await openMenu('mine');
     const items = screen.getAllByRole('menuitem').map((b) => b.textContent?.trim());
-    expect(items).toEqual(['Edit', 'Copy', 'Forward', 'Delete']);
+    expect(items).toEqual(['Copy', 'Select', 'Send', 'Edit', 'Delete']);
   });
 
-  it("someone else's message: no edit, delete only for me", async () => {
+  it("someone else's message: no edit, delete offers the dialog", async () => {
     render(ChatMain);
     await settle();
     await openMenu('theirs');
     const items = screen.getAllByRole('menuitem').map((b) => b.textContent?.trim());
-    expect(items).toEqual(['Copy', 'Forward', 'Delete for me']);
+    expect(items).toEqual(['Copy', 'Select', 'Send', 'Delete']);
+  });
+
+  it('Select draws a frame around the message', async () => {
+    render(ChatMain);
+    await settle();
+    await openMenu('mine');
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Select' }));
+    await settle();
+    const bubble = screen.getByText('mine').closest('div.group') as HTMLElement;
+    expect(bubble.className).toContain('ring-2');
+    expect(bubble.className).toContain('ring-primary');
   });
 
   it('right click opens the same menu', async () => {
@@ -257,15 +268,22 @@ describe('ChatMain: message menu', () => {
     expect(screen.getByText('Editing')).toBeInTheDocument();
   });
 
-  it('delete for everyone removes the message after a confirmation', async () => {
+  it('delete for everyone removes the message after ticking the box', async () => {
     vi.mocked(deleteMessageForEveryone).mockResolvedValue({});
     render(ChatMain);
     await settle();
     await openMenu('mine');
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     await settle();
+
+    const dialog = screen.getByRole('dialog');
+    await fireEvent.click(within(dialog).getByLabelText('Delete for everyone'));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await settle();
+
     expect(deleteMessageForEveryone).toHaveBeenCalledWith('0x01');
     expect(screen.queryByText('mine')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('delete for me hides a foreign message locally', async () => {
@@ -273,29 +291,56 @@ describe('ChatMain: message menu', () => {
     render(ChatMain);
     await settle();
     await openMenu('theirs');
-    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete for me' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     await settle();
+
+    // No remote deletion for someone else's message: no tick, only the answer.
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await settle();
+
     expect(deleteMessageForMe).toHaveBeenCalledWith('0xalice', '0x02');
     expect(screen.queryByText('theirs')).toBeNull();
   });
 
-  it('a declined confirmation deletes nothing', async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
+  it('without the tick the message is only hidden on this device', async () => {
+    vi.mocked(deleteMessageForMe).mockResolvedValue({});
     render(ChatMain);
     await settle();
     await openMenu('mine');
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     await settle();
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Delete for everyone')).not.toBeChecked();
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await settle();
+
     expect(deleteMessageForEveryone).not.toHaveBeenCalled();
+    expect(deleteMessageForMe).toHaveBeenCalledWith('0xalice', '0x01');
+  });
+
+  it('a declined confirmation deletes nothing', async () => {
+    render(ChatMain);
+    await settle();
+    await openMenu('mine');
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await settle();
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await settle();
+
+    expect(deleteMessageForEveryone).not.toHaveBeenCalled();
+    expect(deleteMessageForMe).not.toHaveBeenCalled();
     expect(screen.getByText('mine')).toBeInTheDocument();
   });
 
-  it('forward: pick a chat, the message goes there with its author', async () => {
+  it('send: pick a chat, the message goes there with its author', async () => {
     vi.mocked(sendChatMessage).mockResolvedValue({});
     render(ChatMain);
     await settle();
     await openMenu('theirs');
-    await fireEvent.click(screen.getByRole('menuitem', { name: 'Forward' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Send' }));
     await settle();
 
     const dialog = screen.getByRole('dialog');
@@ -367,5 +412,67 @@ describe('ChatMain: composer', () => {
     }
     expect(screen.getByText('one')).toBeInTheDocument();
     expect(screen.getByText('two')).toBeInTheDocument();
+  });
+});
+
+describe('ChatMain: external feed', () => {
+  const URL = 'https://example.com/rss';
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(reply());
+    statusState.backendRunning = true;
+    chatsState.selected = {
+      id: `feed:${URL}`,
+      name: 'Channel row',
+      type: 'external',
+      sourceUrl: URL,
+    } as any;
+    feedsState.subscriptions.set(URL, {
+      url: URL,
+      title: 'My Channel',
+      source: 'example.com',
+      items: [
+        {
+          url: 'https://example.com/a',
+          title: 'First line of the post',
+          summary: 'First line of the post, then the rest',
+          published_at: null,
+        },
+      ],
+      fetchedAt: Date.now(),
+      error: '',
+      seen: [],
+    });
+  });
+
+  afterEach(() => {
+    feedsState.subscriptions.delete(URL);
+    chatsState.selected = null;
+  });
+
+  it('heads every entry with the channel name, not the entry title', async () => {
+    render(ChatMain);
+    await settle();
+
+    expect(screen.getByText('My Channel')).toBeInTheDocument();
+    expect(screen.queryByText('First line of the post')).toBeNull();
+  });
+
+  it('opens on a click and folds back on the next one, without show-more links', async () => {
+    render(ChatMain);
+    await settle();
+
+    expect(screen.queryByText('Show more')).toBeNull();
+    expect(screen.queryByText('Show less')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { expanded: false }));
+    await settle();
+    const open = screen.getByRole('button', { expanded: true });
+    expect(open.textContent).toContain('First line of the post, then the rest');
+
+    await fireEvent.click(open);
+    await settle();
+    expect(screen.getByRole('button', { expanded: false })).toBeInTheDocument();
   });
 });

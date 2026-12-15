@@ -83,9 +83,15 @@ describe('WalletSendTab: choosing a recipient', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('right click in the field opens the same list', async () => {
+  it('right click in the field opens the menu, the list is one item away', async () => {
     render(WalletSendTab);
     await fireEvent.contextMenu(document.getElementById('send-to')!);
+    await settle();
+    // The menu offers the list and paste; the dialog itself is not opened yet.
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Choose from list' }));
     await settle();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
@@ -94,6 +100,7 @@ describe('WalletSendTab: choosing a recipient', () => {
     render(WalletSendTab);
     await fireEvent.contextMenu(document.getElementById('send-to')!, { shiftKey: true });
     await settle();
+    expect(screen.queryByRole('menu')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
