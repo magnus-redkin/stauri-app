@@ -67,6 +67,26 @@ if [[ -f "$GRADLE" ]] && ! grep -q 'applicationIdSuffix' "$GRADLE"; then
   echo "Dev application id: com.magnus.stauri_app.dev"
 fi
 
+# The Rust build task. `tauri android init` bakes the command that started the CLI into
+# `BuildTask.kt`: started as `./node_modules/.bin/tauri`, it writes
+# `listOf("tauri", "android", "android-studio-script")`, and Gradle then runs
+# `node tauri …`, which fails with MODULE_NOT_FOUND because `tauri` is not a module Node
+# can resolve from `src-tauri`. An absolute path to the CLI entry point works no matter
+# how init was started. The rewrite is idempotent: it matches whatever first argument
+# the generated file has, including the path written by a previous run.
+#
+# The path comes in through the environment (`$ENV{CLI_JS}`), not inside the Perl
+# replacement: `@tauri` in an interpolated replacement would be read as an array and
+# silently dropped, which turned `node_modules/@tauri-apps/cli/tauri.js` into
+# `node_modules/-apps/cli/tauri.js`.
+BUILD_TASK="$(find "$GEN_ROOT/buildSrc/src" -name BuildTask.kt -print -quit 2>/dev/null || true)"
+CLI_JS="$ROOT/node_modules/@tauri-apps/cli/tauri.js"
+if [[ -f "$BUILD_TASK" && -f "$CLI_JS" ]]; then
+  if CLI_JS="$CLI_JS" perl -0pi -e 's{val args = listOf\("[^"]*", "android", "android-studio-script"\);}{val args = listOf("$ENV{CLI_JS}", "android", "android-studio-script");}' "$BUILD_TASK"; then
+    echo "Rust build task: tauri CLI at $CLI_JS"
+  fi
+fi
+
 # The launcher label of the debug variant. A resource in the debug source set replaces
 # the one in `main` for debug builds only, so the release keeps "Stauri".
 DEBUG_RES="$GEN_ROOT/app/src/debug/res/values"
