@@ -8,7 +8,7 @@ Companion documents: `networks_and_balances.md` (the path of a balance to the
 screen), `status_outdated_architecture.md` (why `status-go` is built the way
 it is), `providers_and_dapps.md` (external sources and dApps), `akk_scheme.md`
 (the Author → Channel → Comments scheme), `auth_and_sync.md` (login, PIN,
-profile creation and device transfer), `tests.md` (test levels).
+profile creation and device transfer), `tests.md` (test levels), `logos_migration.md` (the plan for moving to Logos).
 
 Updated 2026-12-02: network switching is done in-process (§4.4); the
 `CloseAccounts` export it needs was accepted upstream
