@@ -102,7 +102,12 @@ tmp/
 TMP/
 .cache/
 
-docs/current/
+docs/current/*
+!docs/current/todo.md
 
 # Локальные настройки прав Claude Code (машинные, не для коммита).
 .claude/settings.local.json
+
+# Python bytecode cache (tests/interop/tree.py).
+__pycache__/
+*.pyc

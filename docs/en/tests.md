@@ -14,6 +14,7 @@ Current numbers as of 2026-12-02: **242 Rust tests**, **437 frontend tests in
 | Frontend unit | Vitest + happy-dom | Stores, utilities, `statusFetch` wrappers, error parsing |
 | Frontend component | Vitest + `@testing-library/svelte` | Svelte components (forms, lists) |
 | E2E | Playwright | Launching Tauri, starting `status-backend`, rendering and entering a password |
+| Desktop window / interop (Linux, manual) | `agent-desktop` | Real Tauri window and official Status/Logos clients; see §8 |
 
 The boundary: **unit tests do not start `status-backend`**. Anything that needs
 a real backend is either mocked, moved to E2E, or checked by hand (§5).
@@ -200,6 +201,9 @@ What is not covered (and why):
 
     Wallet, sending, ENS, Swap — need a profile and money.
 
+Real desktop-window checks with `agent-desktop` and official-client
+interop playbooks are a separate, manually run test group: see §8.
+
 ## 5. Manual checks
 
 Some things cannot be checked automatically without a real `status-backend`
@@ -273,3 +277,77 @@ mistake is real funds. So the path is checked first with a minimal amount.
 
     A test that passes on broken code is worse than none: before changing a
     test, check that it fails on the old version.
+
+## 8. Tests with agent-desktop and official clients
+
+A separate, slow, **manually run** test group. It is not part of CI and does
+not replace unit tests, Playwright E2E, or `tests/integration/`.
+
+### 8.1. Two kinds of checks
+
+- **Local desktop smoke** (`tests/interop/scenarios/stauri-entry.sh`): the
+  real Tauri window is present, its accessibility tree exposes `webarea` and
+  entry controls. The window is read-only in this check.
+- **Official-client interop playbooks** (`tests/interop/scenarios/*.md`):
+  launch Stauri and an official Status Desktop or Logos Basecamp/Logos client,
+  exchange a contact request and messages in both directions, and verify each
+  message in both real windows through `agent-desktop`.
+- **Automated 1:1 interop** (`tests/interop/scenarios/status-desktop-1to1.sh`):
+  attaches to or launches official Status Desktop with a dedicated profile
+  (`-d=interop`), launches Stauri with isolated data/config directories, sends
+  a contact request through the profile link, accepts it in Status Desktop and
+  exchanges a 1:1 message in each direction. The Stauri → Status Desktop
+  message is checked in the Status Desktop accessibility tree; the
+  Status Desktop → Stauri message is checked by OCR of the Stauri window
+  screenshot (`tesseract`), because WebKitGTK exposes controls but not message
+  text.
+
+`agent-desktop` (npm package `agent-desktop`, Apache-2.0) drives native
+windows through OS accessibility APIs; on Linux it uses AT-SPI and works with
+WebKitGTK/Tauri. It was verified on ALT Linux X11 with `agent-desktop` 1.4.1:
+`list-apps` shows the Stauri binary as `tauri-app`, and `snapshot --app
+tauri-app -i --compact` returns the `webarea` and entry buttons. Qt/QML
+official clients need `QT_ACCESSIBILITY=1`; some Qt popups require `--headed`.
+
+### 8.2. When to run
+
+- Not on every commit and not in CI: starting two clients and waiting for Waku
+  delivery is slow and depends on the graphical session.
+- Before every release and after important changes to login/profile,
+  chats/channels, contacts, network switching, or the Logos adapter.
+- On demand, manually.
+
+### 8.3. How to run manually
+
+```bash
+pnpm test:interop --check       # agent-desktop, graphical session, clients
+pnpm test:interop --list        # runnable scenarios and playbooks
+pnpm test:interop stauri-entry  # local Stauri window smoke (app running)
+STATUS_INTEROP_PASSWORD='...' \
+  pnpm test:interop status-desktop-1to1   # automated 1:1 with Status Desktop
+```
+
+`status-desktop-1to1` attaches to a running Status Desktop started with
+`-d=<profile>` or launches it itself (AppImage directory, `QT_ACCESSIBILITY=1`).
+The profile is preserved between runs and never reset (it may later hold test
+funds); the password is passed through `STATUS_INTEROP_PASSWORD` or prompted,
+never stored in the repository. `tesseract` with English data is required.
+Stauri runs with an isolated profile; `--keep` keeps logs and screenshots,
+`INTEROP_STAURI_DIR` reuses a saved profile. Pending contact requests in the
+Status profile are accepted during the run.
+
+For other official-client flows follow
+`tests/interop/scenarios/status-desktop-chat.md` or
+`tests/interop/scenarios/logos-basecamp-chat.md` via the `interop-tests` or
+`desktop-e2e` skill, or by hand. Always use temporary Stauri
+`STAURI_DATA_DIR`/`STAURI_CONFIG_DIR` (or `scripts/clean-env.sh`) and a
+dedicated test profile for the official client; never the real profile.
+
+### 8.4. Why they do not replace `tests/integration`
+
+`tests/integration/` drives `libstatus.so` directly through
+`libstatus_node.py` and checks RPC, contacts, channels, wallet, seed, notes and
+other protocol behavior without a GUI. Those tests are faster, more
+deterministic, and cover internals a UI test cannot reach. agent-desktop tests
+check the user-visible result and interop with official clients; the two
+levels complement each other.

@@ -10,6 +10,9 @@
 #   - package.json, tauri.conf.json, Cargo.toml and appdata.xml already carry
 #     VERSION;
 #   - CHANGELOG.md has a "## [VERSION]" section;
+#   - docs/reviews/v<VERSION>.md holds an approved review record whose
+#     Reviewed-commit is an ancestor of HEAD and differs from HEAD only in
+#     docs/reviews/ (checked by release-review-check.sh);
 #   - tag v<VERSION> exists neither locally nor on origin, and no release with
 #     that tag exists.
 #
@@ -52,7 +55,7 @@ ok()   { echo "  ✓ $1"; }
 echo "=== Релиз $VERSION (тег $TAG) ==="
 
 # 1. Clean tree. Untracked files do not matter: the build does not use them.
-echo "[1/5] Рабочее дерево"
+echo "[1/6] Рабочее дерево"
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   fail "есть незакоммиченные изменения:"
   git status --short --untracked-files=no | sed 's/^/      /' >&2
@@ -61,7 +64,7 @@ else
 fi
 
 # 2. Versions match VERSION.
-echo "[2/5] Версии в файлах"
+echo "[2/6] Версии в файлах"
 PKG_V="$(node -p "require('./package.json').version")"
 TAURI_V="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 CARGO_V="$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/^version *= *"([^"]*)".*/\1/')"
@@ -76,7 +79,7 @@ for pair in "package.json:$PKG_V" "tauri.conf.json:$TAURI_V" "Cargo.toml:$CARGO_
 done
 
 # 3. Section in CHANGELOG.md.
-echo "[3/5] CHANGELOG.md"
+echo "[3/6] CHANGELOG.md"
 NOTES="$(awk -v hdr="## [$VERSION]" 'index($0, hdr)==1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md 2>/dev/null || true)"
 if [[ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]]; then
   fail "нет непустой секции [$VERSION] в CHANGELOG.md (запустите scripts/release-changelog.sh)"
@@ -84,8 +87,16 @@ else
   ok "секция [$VERSION]: $(echo "$NOTES" | grep -c '^- ') пунктов"
 fi
 
+# 4. Mandatory pre-release review record.
+echo "[4/6] Ревизия кода"
+if ./scripts/release-review-check.sh "$VERSION"; then
+  :
+else
+  fail "ревизия кода не подтверждена (docs/reviews/v$VERSION.md)"
+fi
+
 # 4. Neither the tag nor the release exists yet — locally or on origin.
-echo "[4/5] Тег и релиз"
+echo "[5/6] Тег и релиз"
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   fail "локальный тег $TAG уже есть"
 else
@@ -103,7 +114,7 @@ else
 fi
 
 # 5. GitHub access.
-echo "[5/5] GitHub CLI"
+echo "[6/6] GitHub CLI"
 if gh auth status >/dev/null 2>&1; then
   ok "gh авторизован"
 else

@@ -17,6 +17,8 @@
 #     and the Windows installer with its .sig; latest.json carries the
 #     windows-x86_64 platform. RELEASE_ALLOW_MISSING_WINDOWS=1 turns the
 #     Windows assets into a printed warning (a Linux+Android release on purpose);
+#   - docs/reviews/v<VERSION>.md holds an approved review record whose
+#     Reviewed-commit differs from HEAD only in docs/reviews/;
 #   - local tag v<VERSION> points at the application code in HEAD;
 #   - tag v<VERSION> is not on origin yet (or already points at the same commit);
 #   - the tree is clean.
@@ -52,7 +54,7 @@ ok()   { echo "  ✓ $1"; }
 echo "=== Публикация $TAG ==="
 
 # 1. Draft and assets.
-echo "[1/3] Draft и ассеты"
+echo "[1/4] Draft и ассеты"
 DRAFT_JSON="$(gh release view "$TAG" --json isDraft,assets 2>/dev/null || true)"
 if [[ -z "$DRAFT_JSON" ]]; then
   fail "релиза $TAG нет на GitHub"
@@ -116,7 +118,7 @@ PY
 fi
 
 # 2. Tag and code.
-echo "[2/3] Тег и код"
+echo "[2/4] Тег и код"
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   TAG_SHA="$(git rev-parse "$TAG^{commit}")"
   APP_PATHS=(src src-tauri package.json pnpm-lock.yaml)
@@ -145,8 +147,16 @@ else
   fail "на origin тег $TAG указывает на другой коммит — не перезаписываем"
 fi
 
+# 3. Mandatory pre-release review record.
+echo "[3/4] Ревизия кода"
+if ./scripts/release-review-check.sh "$VERSION"; then
+  :
+else
+  fail "ревизия кода не подтверждена (docs/reviews/v$VERSION.md)"
+fi
+
 # 3. Result and action.
-echo "[3/3] Итог"
+echo "[4/4] Итог"
 if [[ "$FAIL" -ne 0 ]]; then
   echo
   echo "Предусловия не выполнены — публикация не выполнена."
