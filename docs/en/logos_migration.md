@@ -64,47 +64,86 @@ Old channels from the Status network must keep working through the existing
 `status-go` adapter; a hidden technical community for them is a detail of that
 adapter, not of the domain model.
 
-### Two message formats
+### Four message formats
 
-Stauri has to tell the old format (status-go) from the new one
-(logos-chat-module). An important clarification from the module research: this
-is not just two envelopes in one Waku stream. The new module uses a different
-transport path and different content topics (`/logos-chat/1/...`), its own
-identity and account registry, its own protocols (`DirectV1`, `GroupV3`) and
-its own encryption. Therefore:
+Stauri has four message formats: flat RSS, Status, Logos and Stauri. The
+primary one is **Logos**: RSS and Status are converted into it on input, and
+from there on every part of the code works only with the Logos model.
 
-- old messages are received by the existing `status-go` adapter—we do not
-  break it;
-- new messages are received by the new adapter through `logos-chat-module`;
-- "understand the format" means identifying the backend/source of a chat at
-  the adapter boundary and normalising the message into one domain model, not
-  guessing the format from bytes in the old stream;
-- unknown/unsupported messages are logged and must not break reception of old
-  ones.
+| Format | What it is | How we handle it |
+|---|---|---|
+| RSS / flat | feed items: title, link, author, date | converted into a Logos message; read-only in the first stage |
+| Status | status-go fields: `text`, `responseTo`, attachments, edits, deletions, requests | converted into the Logos model by a separate status-go adapter |
+| Logos | `content` (a string), `sender`, `timestamp_ms`, `message_id`, `delivered`, `from_self` | the primary internal and wire format |
+| Stauri | extended Logos: roles, mandatory labels, log | special channels only, later; through a protocol/module extension or control messages |
 
-## 2. Stauri's domain model: chat first
+Converting Status and RSS into Logos normalises the internal representation;
+it does not re-encode old traffic on the network. The old transport stays
+`status-go` (received by a separate adapter), the new one is Logos
+(`/logos-chat/1/...`, `DirectV1`, `GroupV3`, its own account registry and
+encryption). "Understanding the format" means picking the backend/source at
+the adapter boundary, not guessing the format from bytes in one stream.
 
-- **Chat** is the primary entity. Types: direct (1:1), group, channel
-  (broadcast). Stauri keeps its own stable local `chatId`; transport IDs and
-  topics are adapter details. The type is extensible so new module types fit
-  without a rewrite.
-- **Community** is an aggregate reference: name, description, a list of chat
-  IDs, possibly community-level roles. It does not create chats inside itself
-  and does not own them; a chat may belong to no community or to several.
-- **Channel** in chat-first is a chat with broadcast semantics. The current
-  `logos-chat-module` has only `direct` and `group`, so a channel and a
-  community will have to be built in the domain/adapter until the module
-  grows them itself.
-- **Legacy status-go maps into this model through the adapter:** community → an
-  aggregate (group of chats), channel → chat. The hidden technical community
-  stays inside the status-go adapter; new chats through logos-chat do not
-  need it.
-- **RSS and other flat sources** keep living without a community.
+Since the Logos model is poorer than Status, we use the "superset" approach:
+the base message fields are as in Logos, while attachments, edits, deletions,
+requests and other Status fields are handled in the UI/adapter and, when
+needed, encoded into the text. For RSS the title, link, author and date are
+likewise put into `content`; in the first stage RSS stays one-way. Two-way
+TG/Discord/WhatsApp through plugins is a separate task later.
 
-## 3. Roles and mandatory access control (second stage)
+The full Stauri format (roles, labels, log) is only for special channels, is
+switched on by an explicit request, and only after ordinary channels/groups
+work completely. It can be carried either by an extension of the Logos
+module/protocol (needs a PR) or by separate control messages/a dialogue in the
+chat. By default all exchange is plain Logos text; unknown messages are logged
+and do not break reception.
 
-Chats, Channels and Roles first; mandatory access control after them. But the
-extension points are laid down from the start.
+## 2. Stauri's domain model: the channel first
+
+- **The channel is the primary entity.** In Logos it is a group
+  (`kind: "group"`): the module has no separate "channel" type, and none is
+  needed. A Logos group is a channel. One channel can belong to several
+  communities (M:N).
+- **A 1:1 chat is a channel too**, just with `kind: "direct"`. It is a special
+  UI case of a 1:1 channel; on the transport it is created with
+  `create_conversation`.
+- **A community is a group of channels.** It is not a content container and
+  not a cryptographic boundary. In the first stage the list of communities and
+  their contents is stored locally/in the UI; a channel may belong to several
+  communities.
+- **Everything as in Logos/Basecamp Chat.** A Stauri user must see what a
+  Basecamp Chat user sees: the conversation list, `New chat` → direct/group, a
+  group with a name and description (Logos does not allow changing them after
+  creation), the member roster, invitation by address, messages with their
+  sender and delivery status. Creating a channel and changing its metadata
+  follow the Logos rules; no roles or rights of our own in the first stage.
+- **The message model is the Logos one:** `content`, `sender`, `timestamp_ms`,
+  `message_id`, `delivered`, `from_self`. Extension by "superset": Status
+  fields (attachments, `responseTo`, edits, deletions, requests) and RSS fields
+  (title, link, author, date) are handled in the UI/adapter or encoded into
+  `content`; a plain Logos message goes onto the Logos network.
+- **Legacy status-go is a separate adapter in a separate module.** A Status
+  community → a community as a grouping of channels, a Status channel → a
+  channel (Logos group), 1:1 → direct. The hidden technical Status community
+  stays inside the adapter. Old chats and channels keep working, and their
+  data is normalised into the domain model when read. Real network migration
+  of old chats into Logos groups is not done in the first stage: it is not a
+  simplification of the format but a transfer of identity, keys, membership
+  and history between incompatible networks. If needed, it will be a separate
+  import/export later. The adaptation lives in one module so it can be
+  replaced without touching the rest of the code.
+- **RSS and other flat sources** are converted into a read channel (Logos
+  messages) without a community; in the first stage they are read-only.
+
+## 3. Roles and mandatory access control (later)
+
+The full Stauri mode (roles, mandatory labels, log) is only for separate
+special channels and only after ordinary channels/groups work completely. It
+cannot be switched on in an ordinary Logos channel: it will need separate
+control messages/a dialogue that move the exchange into special mode, or a
+refusal, "this is a special channel, sorry". How extensions are carried—a PR
+to the Logos protobuf/contract or control messages—will be decided later. What
+follows is a preliminary design; it is not part of the first stage.
 
 ### Roles—the first plugin
 
@@ -162,11 +201,12 @@ requires keys split by classification and rotated when clearance changes. That
 is a requirement for the future module/core and must be kept in mind when
 designing the format.
 
-## 4. What to put in the base layer before plugins
+## 4. What special mode will need (later)
 
-Plugins must not merely draw badges; they must make decisions the core is
-obliged to enforce. So the base implementation already needs extension points
-that by default allow everything:
+This is not part of the first stage. It will be needed when we get to special
+channels. Plugins must not merely draw badges; they must make decisions the
+core is obliged to enforce. So when special mode is switched on, the base layer
+needs extension points that by default allow everything:
 
 - **policy port**—`canRead`, `canWrite`, `canAssignRole`, `canSetClearance`,
   `canDeclassify`; the core asks it before displaying, sending and changing
@@ -181,17 +221,44 @@ that by default allow everything:
 ## 5. Stages of work
 
 1. **Research** of `logos-chat-module`/`libchat`: API, transport, format,
-   storage, Basecamp resource use. Started; results below.
-2. **Test application** `stauri-logos-chat` in a separate GitHub repository:
-   two profiles, 1:1, group, then channel and community as a grouping, capture
-   format samples, check compatibility with Basecamp/Chat, restart, resource
-   use.
-3. **Recognising the old and new format in Stauri**: two adapters, message
-   normalisation, a backend mark on each chat; old chats are not broken.
-4. **Chat-first domain model**: chat primary, community an aggregate reference;
-   mapping of the old status-go scheme; no roles or labels yet.
-5. **Extension points in the core**: policy port, events, plugin storage,
-   label and log fields; everything allowed by default.
+   storage, Basecamp resource use. Done; results below.
+2. **First stage—Chats and Channels as in Logos** (once this plan is fixed):
+   - **first, a Rust probe and measurements** (see §6, "Embedding the library
+     instead of logoscore"): a small Rust binary on `logos_chat::open` in
+     `stauri-logos-chat`; 1:1 and a group with the `probe.py` daemons and with
+     Basecamp (compatibility), conversations and address surviving a restart
+     (`IdentityMode::LoadOrCreate`), RSS/CPU idle and under load, a light node
+     mode if there is one; results go to §7.1;
+   - **cross-building for mobile**: `liblogosdelivery` and the Rust part for
+     Android `arm64-v8a` with a run on a device, then iOS (`aarch64-apple-ios`)
+     on a GitHub Actions macOS runner (see §8); check RLN on mobile;
+   - the adapter architecture is decided only after the measurements; the
+     target is tens, not hundreds, of MB on a phone;
+   - domain model: channel = Logos group, 1:1 = direct channel, community =
+     grouping of channels (M:N, locally/in the UI), the message is the Logos
+     model; Status and RSS fields go to the UI or are encoded into the text;
+   - two adapters behind one boundary: the primary `logos-chat-module`, the old
+     `status-go` as a separate module; old chats/channels are normalised into
+     the new model and keep working; no real network migration in the first
+     stage;
+   - UI as in Basecamp Chat: conversation list, direct/group, a group
+     (name/description), roster, invitation by address, messages and delivery
+     status; `history_only` is shown honestly;
+   - tests: unit/component tests for Status/RSS/Logos normalisation and the
+     domain model; integration through `stauri-logos-chat`/the adapter;
+     agent-desktop Stauri ↔ Logos Basecamp/Chat for 1:1 and a group/channel
+     (create, invite, send/receive both ways, check the roster and history);
+     interop with Status Desktop must not break; isolated profiles and
+     directories.
+3. **Second stage—two-way external networks**: TG/Discord/WhatsApp through
+   separate plugins on top of the working groups/channels mechanism; RSS stays
+   one-way. A separate task.
+4. **Stauri special mode** (after channels and the Logos decision): control
+   messages/a dialogue to move a channel into special mode, or a refusal;
+   special channels only; a protocol/module extension through a PR or control
+   messages.
+5. **Extension points in the core** (for special mode): policy port, events,
+   plugin storage, label and log fields; everything allowed by default.
 6. **The Roles plugin**: custom roles, grants, revocations, log; token-gated
    as an optional condition later.
 7. **The BPL plugin**: chat labels, clearance in membership, explicit
@@ -256,10 +323,95 @@ Transport and format:
   the Nix environment and pre-cached artifacts. `metadata.json` pins Rust
   1.95.0.
 
+What the official `logos-co/logos-chat-ui` interface shows (from its README)
+is the reference for Stauri, "the user sees the same thing":
+
+- on the left the conversation list (avatar, preview, time, unread count)
+  under the **New chat** button, with your own account card below it showing
+  the address and a copy button; in the centre the thread and composer; on the
+  right the group roster with **Add members** and the **Details** panel;
+- **New chat > Direct message** takes the peer's address; **New chat > Group**
+  takes a name and an optional description, **which cannot be changed later**;
+  the creator is the only member;
+- invitation by address; an add applies about two minutes later, until then
+  the member shows as **Waiting to join**, and another add to the same group
+  fails—invite everyone in one add;
+- **any group member can add members**; the welcome comes from whoever added
+  them;
+- a person's name is the name they set plus the first eight characters of the
+  address; a direct conversation is titled by the peer;
+- a group message: one tick—sent, two—at least one member received it;
+- conversations from earlier launches appear under **Previous sessions** and
+  are read-only; a group comes back once a member invites again.
+
 A separate question is Basecamp/Chat's resource use: when trying to send a
 message in the new format the user's fan spun up. That may be the build, logs
 or a full Logos node rather than the module itself; measure it separately in
 the test application (processes, CPU, memory, logs) and write it down here.
+
+### Embedding the library instead of logoscore
+
+The probe's measurement (~411–418 MB per daemon) is the price not of the
+protocol but of how it was launched. The probe brought the stack up the way
+Basecamp does: the `logoscore` host and about 11 processes, one per module,
+each with its own Qt and runtime. `chat_module` itself is ~43–45 MB, the
+`delivery_module` node ~100–105 MB, `package_manager` ~51 MB; the rest is the
+host, the RLN modules and IPC. That is unacceptable on a phone, and Stauri has
+to support Android and iOS.
+
+So Stauri will not use `logoscore` or `chat_module` at all. `chat_module` is
+only a wrapper over the Rust library `logos-messaging/logos-chat`, and Stauri
+is already written in Rust (Tauri), so the library is added as an ordinary
+Cargo dependency and runs inside the application process—just as `status-go`
+does today. What the library offers (checked against the sources
+`crates/logos-chat/src/logos.rs` and
+`extensions/embedded-logos-delivery/src/lib.rs`):
+
+- **`logos_chat::open(LogosConfig)`**—the whole stack in one call: an
+  embedded logos-delivery node, the account registry, SQLCipher storage. The
+  README says: *"Independently built clients that call `open` are
+  interoperable by construction"*—compatibility with Basecamp is kept because
+  the protocol is the same;
+- **`IdentityMode::LoadOrCreate`** (the default) keeps the identity and
+  conversations in an encrypted database; the key (`DbKey`) is supplied by the
+  application—in Stauri it will be derived and kept in Rust/the keyring like
+  the other secrets. This seems to remove `history_only`: that comes from the
+  module's `LIBCHAT_PERSISTENCE_ENABLED = false` flag, not from the library.
+  To be confirmed by the probe. It also fixes the module's obfuscated but
+  unencrypted account key;
+- **`IdentityMode::Ephemeral`**—everything in memory; good for tests;
+- **`open_with_transport<T: Transport>`**—a custom transport instead of the
+  embedded node; `LogosConfig` also sets the registry (`set_registry_url`),
+  the registry publish mode and `P2pConfig` (currently it shows `preset`,
+  `logos.test` by default).
+
+Expected usage (an estimate before measuring): `libchat` + SQLCipher—single
+to tens of MB; the main item is the embedded `liblogosdelivery` node (Nim). In
+a separate process with Qt it took ~100 MB; embedded, especially in a light
+mode (light push + filter without full relay), it should be lighter. Whether
+`P2pConfig` has such a mode needs checking.
+
+While `status-go` still runs in the process there will be two Waku nodes.
+`status-go` already pulls in `logos_delivery-0.40.0` (visible in its
+`nimbledeps`), so in theory `open_with_transport` could hand the chat the node
+that is already running. This is a hypothesis: the networks may use different
+clusters/shards, and it is worth checking only if two nodes turn out too
+heavy. When `status-go` goes away, the second node disappears by itself.
+
+Risks:
+
+- **RLN.** Sending on `logos.test` requires an RLN membership, and according
+  to the module's README the RLN chain has no Windows build; mobile may be the
+  same. Find out whether a light client using light push needs its own RLN;
+  `logos.dev` runs without RLN. If it is a dead end—an issue/PR to Logos;
+- **cross-building Nim** (`liblogosdelivery`) for Android and iOS—done for
+  `status-go`/nwaku, but not yet verified by us;
+- **a pre-1.0 library API** (every crate is `0.1.0`, the protocol is not
+  frozen)—pin revisions strictly (see §8).
+
+Fallbacks if the embedded node is still heavy: a node shared with `status-go`
+through `open_with_transport`; a light client without relay; an issue/PR to
+Logos asking for an edge mode for mobile.
 
 ## 7. Test applications
 
@@ -324,11 +476,15 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   machine, keys, behaviour without peers, offline catch-up after a restart.
 - **Notes:** *(empty so far)*
 
-### 7.3. Communities and channels on top of chat-first
+### 7.3. Channels and communities as in Logos
 
-- **Repository:** *(not created; possibly part of `stauri-logos-chat`)*
-- **What it checks:** a community as an aggregate of chats, a channel as a
-  broadcast chat, roles and mandatory access control.
+- **Repository:** *(no separate one needed: the probe is `stauri-logos-chat`,
+  acceptance is `stauri-app/tests/interop/`)*
+- **What it checks:** channel = Logos group, 1:1 = direct channel, a
+  community as a grouping of channels in the Stauri UI; exchange Stauri ↔
+  Logos Basecamp/Chat in both directions for 1:1 and a group (creation,
+  invitation, roster, delivery, `history_only` after a restart). Roles and
+  mandatory access control come later, in special mode.
 - **Notes:** *(empty so far)*
 
 ### 7.4. The wallet and Nomos
@@ -353,13 +509,53 @@ commits (the module, `logos-chat`, `delivery_module`, the RLN chain,
 `logosctl`) and keep the build next to the project rather than "the latest from
 the branch": otherwise "it worked yesterday" becomes the norm.
 
-## 9. Open decisions
+Once the library is embedded (§6), we build not `.lgx` files but:
 
-- How to represent a channel in `logos-chat-module`, which has only
-  direct/group: a group chat with a broadcast flag, a separate wrapper, or wait
-  for module support.
-- How to store a community: only in Stauri/the adapter, or publish metadata in
-  a control chat.
+- **the Rust part**—the `logos-chat` crate (revision in Stauri's
+  `Cargo.lock`) as a `src-tauri` dependency, built by ordinary `cargo` for
+  every Tauri target;
+- **`liblogosdelivery`** (Nim)—by a separate script from a pinned revision,
+  following `libstatus.so`/`libsds.so`:
+  - Linux/Windows—next to `libstatus` in `src-tauri/binaries/`;
+  - Android—`src-tauri/binaries/android/arm64-v8a/`, copied into `jniLibs`
+    by `scripts/sync-android-native.sh`;
+  - iOS—a static library/xcframework, with the Tauri iOS build on a GitHub
+    Actions macOS runner; signing certificates and profiles live in GitHub
+    secrets, not in the repository;
+- in CI the native library is stubbed for `cargo test`, as `libstatus.so` is
+  today; unit tests do not bring up the network.
+
+## 9. Decisions and open questions
+
+Decided (2026-12-24):
+
+- Four formats: RSS, Status, Logos, Stauri. The primary one is Logos; RSS and
+  Status are normalised into the Logos model ("superset": what is missing goes
+  to the UI or into the text).
+- Channel = Logos group; 1:1 = direct channel; community = group of channels
+  (M:N). Channel creation and metadata are as in Logos. A Stauri user sees what
+  a Basecamp Chat user sees.
+- Legacy status-go is a separate, replaceable adapter module; in the first
+  stage normalisation without network migration.
+- The full Stauri mode, two-way TG/Discord/WhatsApp and a PR to Logos come
+  after channels.
+- Android and iOS must be supported. Stauri does not use
+  `logoscore`/`chat_module`; it embeds the Rust library `logos-chat`
+  (`logos_chat::open`) in its own process; final once the Rust probe is
+  measured.
+
+Open:
+
+- How to store communities: only locally in Stauri, or later publish metadata
+  (a control channel, a Logos extension).
+- The real memory use of the embedded stack, whether the node has a light
+  mode, whether a node shared with `status-go` is needed.
+- RLN on mobile and cross-building `liblogosdelivery` for Android/iOS.
+- Whether conversations and the address survive a restart with `LoadOrCreate`
+  (instead of the module's `history_only`); how to derive `DbKey` from the
+  Stauri profile.
+- How special mode is switched on: control messages or a PR to the Logos
+  protobuf/contract.
 - Who verifies clearance and how: an owner/admin signature at the start, an
   external issuer later.
 - Whether the declassification log records the exact clearance level or only
