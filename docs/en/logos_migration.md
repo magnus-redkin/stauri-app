@@ -388,8 +388,9 @@ does today. What the library offers (checked against the sources
 Expected usage (an estimate before measuring): `libchat` + SQLCipher—single
 to tens of MB; the main item is the embedded `liblogosdelivery` node (Nim). In
 a separate process with Qt it took ~100 MB; embedded, especially in a light
-mode (light push + filter without full relay), it should be lighter. Whether
-`P2pConfig` has such a mode needs checking.
+mode (light push + filter without full relay), it should be lighter.
+`DeliveryConfig` has such a mode (`Edge`, see §7.1), but `P2pConfig` does not
+expose it yet and as of 2026-12-25 it is not reliable for chat.
 
 While `status-go` still runs in the process there will be two Waku nodes.
 `status-go` already pulls in `logos_delivery-0.40.0` (visible in its
@@ -533,20 +534,61 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   - The embedded node writes `data/messaging.db` relative to the process's
     current directory; the probe starts profiles with `cwd` set to the profile
     directory. Stauri will need control over that path or a library option.
-  - **Point 3—`Edge` and data dir (2026-12-24):** `P2pConfig` in
-    `embedded-logos-delivery` carries only `preset`, `port` and `log_level`,
-    so the node always runs `Core` and writes its store to `data/` under
-    `cwd`, although `DeliveryConfig` supports `.mode("Edge")` and
-    `.option("localStoragePath", …)`. A patch is prepared (`mode: String` and
-    `data_dir: Option<String>` on `P2pConfig`, passed to `DeliveryConfig`)
-    and checked on revision `25f062a`: with `data_dir` the node creates
-    `messaging.db` in the given directory and nothing under `cwd`; with
-    `mode = "Edge"` the node starts, but on `logos.dev` within 25 s it found
-    no service peers (`relayCount=0 lightpushCount=0 filterCount=0`) and the
-    240 s `roundtrip` did not pass—Edge on devnet still needs investigation
-    (explicit lightpush/filter peers may be required). The patch is at
-    `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`; no PR to
-    `logos-chat` was opened—GitHub is not authenticated.
+  - **Point 3—`Edge` and data dir (2026-12-24, Edge investigated
+    2026-12-25):** `P2pConfig` in `embedded-logos-delivery` carries only
+    `preset`, `port` and `log_level`, so the node always runs `Core` and
+    writes its store to `data/` under `cwd`, although `DeliveryConfig`
+    supports `.mode("Edge")` and `.option("localStoragePath", …)`. A draft
+    patch (`mode: String` and `data_dir: Option<String>` on `P2pConfig`,
+    passed to `DeliveryConfig`) is at
+    `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch` and was checked
+    on revision `25f062a` with a local copy of `logos-chat` and
+    `liblogosdelivery` `v0.41.0-g686d3b`: with `data_dir` the node creates
+    `messaging.db` in the given directory and nothing under `cwd`;
+    `mode = "Edge"` reaches the kernel (`relay=false rlnRelay=false
+    store=false filter=false lightPush=false peerExchange=true
+    rendezvous=false`).
+  - **What the `Edge` investigation showed (2026-12-25):** the node finds
+    service peers on its own through the `/logos/delivery` interest in
+    kademlia (`Service lookup complete service=/logos/delivery found=30`;
+    records of both clusters, foreign ones are dropped after WakuMetadata);
+    `lightpushCount`/`filterCount` grow to 12–19 within 2–7 s of start,
+    then `Live delivery is ready`. Explicit `lightpushnode`/`filternode`
+    are not needed. Live delivery works once the filter subscription has
+    been installed: with a 3 s pause after joining a conversation the
+    message arrives in 0.3–0.7 s. Two things break `Edge ↔ Edge`:
+    - **receive, a ~1 s window after a new subscription:** the filter
+      subscription delta for a new content topic leaves `edgeFilterSubLoop`
+      only after `EdgeFilterSubLoopDebounce = 1 s`, while backfill marks a
+      topic subscribed while live delivery is already ready as `Online`
+      from the moment of subscription (`newRecord`: `live and liveSince <=
+      at`). A message published in that window (`hello-from-bob` in
+      `roundtrip` is sent 60 ms after the invitation arrives) is lost
+      forever—neither live delivery nor history returns it. If live
+      delivery comes up after the subscription instead (Edge start:
+      `filterCount` is 1 first, then 2), the record is `Offline` and
+      backfill returns the message only after ~65 s (`DelayExtra` 5 +
+      `variance` 20 + `ArchiveTime` 20 + `variance` 20);
+    - **send:** `Edge` has no relay of its own, so publishing goes through
+      mix lightpush (`anonymityLevel=Preferred`: up to two attempts with
+      `MixReplyTimeout = 5 s`, then MixWindow 10 s) and the plain lightpush
+      fallback. On `logos.test` the mix reply often does not arrive within
+      5 s (the message may still be published, and the retry gets
+      `Dropping already-seen message`), while plain lightpush picks among
+      all discovered service peers and can hit an unreachable or hung one
+      (`dial_failure … is not accessible` after 10 s, or the response read
+      ends with a connection reset after 26 s); the 15 s delivery window
+      from the timestamp expires (`Failed to send message … Unable to send
+      within the delivery window`, `age=22–26s` in the log).
+    `Core` has neither problem: `roundtrip` in `Core ↔ Core` with no pause
+    passes. `Edge ↔ Core` (embedded client in `Edge` ↔ embedded client in
+    `Core`) passes both directions with a 3 s pause: hello in 0.7 s, reply
+    in 0.5 s. Conclusion: an upstream PR to `logos-chat` with `mode`/`data_dir`
+    is premature—`logos-delivery` needs the `Edge` fixes first (the receive
+    window in `edgeFilterSubLoop` and backfill, and reliable sending
+    without relay), otherwise `Edge` is not fit for chat; `data_dir` can be
+    proposed separately, it is useful in `Core` too. No PR exists also
+    because GitHub is not authenticated.
 
 ### 7.2. `logos-delivery`—message delivery
 

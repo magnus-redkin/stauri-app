@@ -1,6 +1,6 @@
 # Текущие задачи Stauri
 
-Рабочий список на русском. Обновлён: 2026-12-24.
+Рабочий список на русском. Обновлён: 2026-12-25.
 
 ## Сейчас
 
@@ -31,12 +31,17 @@
         сохранённые сообщения и метаданные читаются без изменений. Когда
         `logos-chat` починит персистентность, слой поправим.
   - [ ] Пункт 3: `embedded-logos-delivery` (`Edge` и каталог данных для
-        `P2pConfig`). Патч готов и проверен (2026-12-24):
-        `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`, ветка
-        `embedded-p2p-mode-data-dir` в `/tmp/logos-chat-main`; `data_dir`
-        переносит `messaging.db`, `Edge` стартует, но на `logos.dev` не
-        нашёл lightpush/filter-пиров и не доставил. Нужно: `gh auth login`
-        или пуш вручную, создать PR/issue в `logos-chat`.
+        `P2pConfig`). Разобрано (2026-12-25): `data_dir` работает; `Edge`
+        находит сервисных пиров через `/logos/delivery` (12–19 за 2–7 с) и
+        проходит `Edge ↔ Core`; `Edge ↔ Edge` мешают окно ~1 с после новой
+        filter-подписки (debounce `edgeFilterSubLoop` + backfill `Online`)
+        и ненадёжная отправка без relay (mix lightpush 5 с, недоступные
+        lightpush-пиры, окно 15 с). PR с `mode`/`data_dir` пока не
+        предлагать, пока `Edge` не исправлен в `logos-delivery`; `data_dir`
+        можно отдельно. Черновик патча —
+        `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`. Нужно:
+        issue/исправления в `logos-delivery`, затем PR в `logos-chat`
+        (`gh auth login` или пуш вручную).
   - [ ] Кросс-сборка `liblogosdelivery` + Rust под Android arm64 (запуск на
         устройстве), затем iOS на GitHub Actions; RLN на мобильных.
   - [ ] Первый этап: Чаты и Каналы как в Logos — доменная модель, адаптер

@@ -378,8 +378,9 @@ Nim. Он оборачивает `logos-messaging/logos-chat` (libchat) и от�
 Ожидаемый расход (оценка до замера): `libchat` + SQLCipher — единицы–десятки
 МБ; главная статья — встроенный узел `liblogosdelivery` (Nim). В отдельном
 процессе с Qt он занимал ~100 МБ; встроенный, особенно в облегчённом режиме
-(light push + filter без полного relay), должен быть легче. Есть ли такой
-режим у `P2pConfig` — проверить.
+(light push + filter без полного relay), должен быть легче. Такой режим
+(`Edge`) в `DeliveryConfig` есть (см. §7.1), но через `P2pConfig` он пока
+недоступен и на 2026-12-25 для чата ненадёжен.
 
 Пока в процессе ещё работает `status-go`, узлов Waku будет два. `status-go`
 уже тянет `logos_delivery-0.40.0` (видно в его `nimbledeps`), поэтому через
@@ -520,19 +521,58 @@ issue/PR в Logos с просьбой об edge-режиме для мобиль
   - Встроенный узел пишет `data/messaging.db` относительно текущего
     каталога процесса; зонд запускает профили с `cwd` = каталог профиля.
     Stauri понадобится контроль этого пути или опция в библиотеке.
-  - **Пункт 3 — `Edge` и каталог данных (2026-12-24):** `P2pConfig` в
-    `embedded-logos-delivery` несёт только `preset`, `port` и `log_level`,
-    поэтому узел всегда `Core` и пишет стор в `data/` от `cwd`, хотя
-    `DeliveryConfig` умеет `.mode("Edge")` и `.option("localStoragePath", …)`.
-    Подготовлен патч (поля `mode: String` и `data_dir: Option<String>` у
-    `P2pConfig`, передаются в `DeliveryConfig`) и проверен на ревизии
-    `25f062a`: с `data_dir` узел создаёт `messaging.db` в заданном каталоге
-    и ничего в `cwd`; с `mode = "Edge"` узел стартует, но на `logos.dev` за
-    25 с не нашёл сервисных пиров (`relayCount=0 lightpushCount=0
-    filterCount=0`) и `roundtrip` за 240 с не прошёл — Edge на devnet ещё
-    требует разбора (возможно, нужны явные lightpush/filter пиры). Патч
-    лежит в `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`; PR в
-    `logos-chat` не создан — нет авторизации GitHub.
+  - **Пункт 3 — `Edge` и каталог данных (2026-12-24, Edge разобран
+    2026-12-25):** `P2pConfig` в `embedded-logos-delivery` несёт только
+    `preset`, `port` и `log_level`, поэтому узел всегда `Core` и пишет стор
+    в `data/` от `cwd`, хотя `DeliveryConfig` умеет `.mode("Edge")` и
+    `.option("localStoragePath", …)`. Черновой патч (поля `mode: String` и
+    `data_dir: Option<String>` у `P2pConfig`, передаются в `DeliveryConfig`)
+    лежит в `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch` и
+    проверен на ревизии `25f062a` с локальной копией `logos-chat` и
+    `liblogosdelivery` `v0.41.0-g686d3b`: с `data_dir` узел создаёт
+    `messaging.db` в заданном каталоге и ничего в `cwd`; `mode = "Edge"`
+    доходит до ядра (`relay=false rlnRelay=false store=false filter=false
+    lightPush=false peerExchange=true rendezvous=false`).
+  - **Что выяснилось про `Edge` (2026-12-25):** сервисных пиров узел
+    находит сам — через интерес `/logos/delivery` в kademlia
+    (`Service lookup complete service=/logos/delivery found=30`, записи
+    обоих кластеров, чужие отбрасываются после WakuMetadata);
+    `lightpushCount`/`filterCount` вырастают до 12–19 за 2–7 с после
+    старта, затем `Live delivery is ready`. Явные `lightpushnode` и
+    `filternode` не нужны. Live-доставка работает, когда filter-подписка
+    уже установилась: с паузой 3 с после входа в беседу сообщение приходит
+    за 0.3–0.7 с. В `Edge ↔ Edge` мешают две вещи:
+    - **приём, окно ~1 с после новой подписки:** дельта filter-подписки на
+      новый content topic уходит из `edgeFilterSubLoop` только через
+      `EdgeFilterSubLoopDebounce = 1 с`, а backfill помечает тему,
+      подписанную при уже готовой live-доставке, как `Online` с момента
+      подписки (`newRecord`: `live and liveSince <= at`). Сообщение,
+      опубликованное в это окно (`hello-from-bob` в `roundtrip` уходит
+      через 60 мс после прихода приглашения), теряется навсегда — ни live,
+      ни история его не отдают. Если же live поднимается уже после
+      подписки (старт `Edge`: `filterCount` сначала 1, потом 2), запись
+      `Offline`, и backfill приносит сообщение только через ~65 с
+      (`DelayExtra` 5 + `variance` 20 + `ArchiveTime` 20 + `variance` 20);
+    - **отправка:** своего relay в `Edge` нет, публикация идёт через mix
+      lightpush (`anonymityLevel=Preferred`: до двух попыток по
+      `MixReplyTimeout = 5 с`, затем MixWindow 10 с) и запасной plain
+      lightpush. На `logos.test` ответ mix часто не приходит за 5 с
+      (сообщение при этом может опубликоваться, и повтор получает
+      `Dropping already-seen message`), а plain lightpush выбирает среди
+      всех найденных сервисных пиров и попадает на недоступный или
+      зависший (`dial_failure … is not accessible` через 10 с, либо
+      чтение ответа заканчивается разрывом связи через 26 с); окно
+      доставки 15 с от timestamp истекает (`Failed to send message …
+      Unable to send within the delivery window`, в логе `age=22–26s`).
+    В `Core` обеих проблем нет: `roundtrip` в `Core ↔ Core` с нулевой
+    паузой проходит. `Edge ↔ Core` (встроенный клиент в `Edge` ↔ встроенный
+    клиент в `Core`) при паузе 3 с проходит в обе стороны: hello за 0.7 с,
+    ответ за 0.5 с. Вывод: PR в `logos-chat` с `mode`/`data_dir` пока рано
+    предлагать — сначала нужны исправления `Edge` в `logos-delivery`
+    (окно приёма у `edgeFilterSubLoop` и backfill, надёжная отправка без
+    relay), иначе `Edge` для чата не годится; `data_dir` можно предложить
+    отдельно, он полезен и в `Core`. PR не создан ещё и потому, что GitHub
+    не авторизован.
 
 ### 7.2. `logos-delivery` — доставка сообщений
 
