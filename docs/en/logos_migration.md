@@ -474,9 +474,31 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
     stable baseline.
   - Captured module responses and reports are in `samples/`:
     `module-responses.json`, `restart-history.json`, `resources.json`.
-  - Not tested yet: compatibility with Basecamp/Chat, inviting a
-    `history_only` conversation back from a live member, long-running
-    stability.
+  - **Compatibility with Basecamp/Chat (2026-12-24):** `probe_compat.py`
+    starts the official `chat_module` 0.4.1 (`logosctl`) and the embedded
+    `probe-rs` on the same preset and account registry; the full run passes
+    on `logos.dev` (the Basecamp preset) and `logos.test`—1:1 in both
+    directions (invitation, messages, `sender`) and a group in both
+    directions (`GroupV3`, the module processes `V3 WelcomeMessage` about two
+    minutes later, rosters converge, messages flow both ways). The devnet is
+    lossy from this host for both the embedded and the module node:
+    `relayCount` drops to 0, the log shows `No mesh peer for the given pubsub
+    topic` and lightpush `dial_failure: ... is not accessible`, a publish
+    fails with `Unable to send within the delivery window`, and
+    `delivery_state` flaps `online`/`offline`. `probe_compat.py` therefore
+    retries message sends (new text) and group invitations (a new group); the
+    `logos.test` run needed retries, the final `logos.dev` run passed every
+    step on the first attempt (earlier runs lost the embedded group invite at
+    the 120 s finalize).
+  - For upstream: the `libchat` GroupV3 deferred commit
+    (`COMMIT_FINALIZE_TIMEOUT = 120 s`) is effectively single-shot—if the
+    publish at finalize fails, the invite is lost; `chat_module` retries a
+    send after `NotPropagated`. This belongs in the same list of fixes to
+    request from `logos-chat` as `history_only`/persistence.
+  - Old Status compatibility is untouched: no Stauri code or `status-go`
+    boundary changed; the check lives in the separate `stauri-logos-chat`.
+  - Not tested yet: inviting a `history_only` conversation back from a live
+    member, long-running stability.
   - **Rust probe (`probe-rs` + `probe_rs.py`)**—`logos-chat` embedded in the
     process through `logos_chat::open`, without `logoscore`/`chat_module`/Qt.
     1:1 (seconds), a three-profile group (roster, three directions) and the
