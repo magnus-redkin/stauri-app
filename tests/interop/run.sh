@@ -31,7 +31,7 @@ check_env() {
   fi
 
   local out
-  if out="$(npx -y agent-desktop status 2>&1)"; then
+  if out="$("${AD[@]}" status 2>&1)"; then
     printf '%s\n' "$out" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)

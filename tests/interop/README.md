@@ -46,8 +46,9 @@ It complements, and does not replace:
 - Graphical session of the same user (X11 or Wayland), AT-SPI bus, recent
   `at-spi2-core` (bridge fix `dc0dc33`; ALT Linux 2.56.x works, Ubuntu 24.04+
   is the documented target).
-- `agent-desktop` (`npm install -g agent-desktop`, or `npx -y agent-desktop`
-  through the runner).
+- `agent-desktop` (`npm install -g agent-desktop` is preferred; the runner and
+  scenarios use the global binary when it is in `PATH` and fall back to
+  `npx -y agent-desktop` otherwise).
 - `python3` for parsing the JSON envelopes.
 - `tesseract` with English language data (`tesseract --version`, `-l eng`) for
   the automatic `status-desktop-1to1` scenario. Status Desktop → Stauri
@@ -97,6 +98,24 @@ profile and reuses its existing contact chat; the profile display name is
 remembered in `profile-name`, and for a directory created before that file
 existed, pass `INTEROP_STAURI_NAME` equal to the profile's display name so
 Status Desktop can open the right chat.
+
+For manual terminal sessions, a small wrapper in `~/.zshrc` avoids repeating
+`npx` and uses the global install:
+
+```zsh
+unalias ad 2>/dev/null
+ad() {
+  if command -v agent-desktop >/dev/null 2>&1; then
+    agent-desktop "$@"
+  else
+    npx -y agent-desktop "$@"
+  fi
+}
+```
+
+Do not alias `ad` directly to `npx -y agent-desktop` when the package is
+installed globally: `npx` ignores the global binary and may download a
+different version.
 
 `stauri-entry` attaches to an already running Stauri window (`tauri-app` by
 default; override with `INTEROP_APP`). Launch Stauri yourself, for example:

@@ -5,6 +5,18 @@
 #   STATUS_INTEROP_PASSWORD='...' ./tests/interop/run.sh status-desktop-1to1
 #   ./tests/interop/run.sh status-desktop-1to1 --keep
 #
+# Manual invocation (terminal):
+#   ./tests/interop/run.sh --check
+#   STATUS_INTEROP_PASSWORD='...' ./tests/interop/run.sh status-desktop-1to1
+#   STATUS_INTEROP_PASSWORD='...' ./tests/interop/run.sh status-desktop-1to1 --keep
+#
+# Invocation through the interop-tests skill (Claude Code):
+#   /interop-tests run the status-desktop-1to1 scenario
+#   /interop-tests run status-desktop-1to1 with --keep
+# Export STATUS_INTEROP_PASSWORD in the environment before starting Claude
+# Code, or run the scenario in a terminal where the script can prompt for the
+# password; never paste the password into chat and never commit it.
+#
 # The script attaches to a running Status Desktop started with -d=<profile>, or
 # launches it with that profile from the AppImage directory. It logs in when
 # the login screen is shown, launches Stauri with isolated data/config
@@ -44,7 +56,7 @@ for arg in "$@"; do
   case "$arg" in
     --keep) KEEP=1 ;;
     --help|-h)
-      sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+      awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
       exit 0
       ;;
     *)
@@ -698,14 +710,27 @@ stauri_wait_chat_row() {
   return 1
 }
 
-# stauri_open_contact_chat — activate the 1:1 chat item in the Stauri chat list.
+# stauri_open_contact_chat — activate the 1:1 chat item and wait for the composer.
+# If the row is clicked while it still carries the outgoing request, the selected
+# chat copy can stay in `isRequestSent` after acceptance; re-clicking re-selects
+# the refreshed row and reveals the composer.
 stauri_open_contact_chat() {
-  local ref field
-  ref="$(stauri_wait_chat_row "$TIMEOUT")" \
-    || fail "в списке чатов Stauri не появился контактный чат"
-  stauri_click "$ref"
-  wait_for_ref "$STAURI_APP" 30 --role textfield --name "Type a message..." >/dev/null \
-    || fail "поле ввода сообщения Stauri не появилось"
+  local end=$((SECONDS + TIMEOUT)) ref wait_end
+  while (( SECONDS < end )); do
+    ref="$(stauri_find_chat_row 2>/dev/null || true)"
+    if [[ -n "$ref" ]]; then
+      stauri_click "$ref"
+      wait_end=$((SECONDS + 8))
+      while (( SECONDS < wait_end )); do
+        if find_now "$STAURI_APP" --role textfield --name "Type a message..." >/dev/null 2>&1; then
+          return 0
+        fi
+        sleep 1
+      done
+    fi
+    sleep 2
+  done
+  fail "поле ввода сообщения Stauri не появилось"
 }
 
 # stauri_send_message <text> — paste and send a message in the open Stauri chat.

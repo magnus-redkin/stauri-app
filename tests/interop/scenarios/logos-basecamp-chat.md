@@ -28,6 +28,26 @@ agent-desktop status
 agent-desktop list-apps
 ```
 
+## How to run
+
+Manually, from `stauri-app/`, check the environment and follow the steps below
+by hand once Stauri has the Logos chat adapter:
+
+```bash
+./tests/interop/run.sh --check
+./tests/interop/run.sh --list
+```
+
+Through the `interop-tests` skill in Claude Code:
+
+```text
+/interop-tests follow tests/interop/scenarios/logos-basecamp-chat.md
+```
+
+The skill drives the same observe/act/verify loop. If the Logos chat adapter
+or the test profile is not ready yet, it records the blocker instead of
+marking the scenario as passed.
+
 ## Steps
 
 1. Start both clients with clean test profiles and log in / create profiles.

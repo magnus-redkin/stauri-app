@@ -26,7 +26,10 @@ Playwright E2E, or unit tests. See `tests/interop/README.md` and
    ```
    `accessibility: granted` and a running graphical session are required.
    Status Desktop / Logos Basecamp are detected or can be passed through
-   `STATUS_DESKTOP` / `LOGOS_BASECAMP`.
+   `STATUS_DESKTOP` / `LOGOS_BASECAMP`. Prefer a globally installed
+   `agent-desktop` (`npm install -g agent-desktop`); `npx -y agent-desktop`
+   is the automatic fallback, not a reason to keep an `ad` alias on `npx`
+   when the global binary is available.
 2. Isolate profiles. Never test with the developer's real Stauri profile or
    the user's real Status/Logos data. Use temporary `STAURI_DATA_DIR` /
    `STAURI_CONFIG_DIR` (or `scripts/clean-env.sh`), and a dedicated

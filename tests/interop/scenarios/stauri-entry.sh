@@ -4,6 +4,13 @@
 # Usage (from stauri-app/):
 #   ./tests/interop/scenarios/stauri-entry.sh [app-name]
 #
+# Manual invocation (terminal):
+#   ./tests/interop/run.sh stauri-entry
+#   ./tests/interop/scenarios/stauri-entry.sh [app-name]
+#
+# Invocation through the interop-tests skill (Claude Code):
+#   /interop-tests run the stauri-entry smoke check
+#
 # The app must already be running (for example `pnpm tauri dev` or a release
 # binary launched through scripts/clean-env.sh). The window is not touched
 # beyond read-only snapshots; no clicks are performed.
