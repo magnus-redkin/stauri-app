@@ -520,6 +520,19 @@ issue/PR в Logos с просьбой об edge-режиме для мобиль
   - Встроенный узел пишет `data/messaging.db` относительно текущего
     каталога процесса; зонд запускает профили с `cwd` = каталог профиля.
     Stauri понадобится контроль этого пути или опция в библиотеке.
+  - **Пункт 3 — `Edge` и каталог данных (2026-12-24):** `P2pConfig` в
+    `embedded-logos-delivery` несёт только `preset`, `port` и `log_level`,
+    поэтому узел всегда `Core` и пишет стор в `data/` от `cwd`, хотя
+    `DeliveryConfig` умеет `.mode("Edge")` и `.option("localStoragePath", …)`.
+    Подготовлен патч (поля `mode: String` и `data_dir: Option<String>` у
+    `P2pConfig`, передаются в `DeliveryConfig`) и проверен на ревизии
+    `25f062a`: с `data_dir` узел создаёт `messaging.db` в заданном каталоге
+    и ничего в `cwd`; с `mode = "Edge"` узел стартует, но на `logos.dev` за
+    25 с не нашёл сервисных пиров (`relayCount=0 lightpushCount=0
+    filterCount=0`) и `roundtrip` за 240 с не прошёл — Edge на devnet ещё
+    требует разбора (возможно, нужны явные lightpush/filter пиры). Патч
+    лежит в `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`; PR в
+    `logos-chat` не создан — нет авторизации GitHub.
 
 ### 7.2. `logos-delivery` — доставка сообщений
 

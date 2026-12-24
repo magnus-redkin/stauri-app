@@ -533,6 +533,20 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   - The embedded node writes `data/messaging.db` relative to the process's
     current directory; the probe starts profiles with `cwd` set to the profile
     directory. Stauri will need control over that path or a library option.
+  - **Point 3—`Edge` and data dir (2026-12-24):** `P2pConfig` in
+    `embedded-logos-delivery` carries only `preset`, `port` and `log_level`,
+    so the node always runs `Core` and writes its store to `data/` under
+    `cwd`, although `DeliveryConfig` supports `.mode("Edge")` and
+    `.option("localStoragePath", …)`. A patch is prepared (`mode: String` and
+    `data_dir: Option<String>` on `P2pConfig`, passed to `DeliveryConfig`)
+    and checked on revision `25f062a`: with `data_dir` the node creates
+    `messaging.db` in the given directory and nothing under `cwd`; with
+    `mode = "Edge"` the node starts, but on `logos.dev` within 25 s it found
+    no service peers (`relayCount=0 lightpushCount=0 filterCount=0`) and the
+    240 s `roundtrip` did not pass—Edge on devnet still needs investigation
+    (explicit lightpush/filter peers may be required). The patch is at
+    `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`; no PR to
+    `logos-chat` was opened—GitHub is not authenticated.
 
 ### 7.2. `logos-delivery`—message delivery
 

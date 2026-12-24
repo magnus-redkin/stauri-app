@@ -30,8 +30,13 @@
         `libchat` теряет созданную direct-беседу и группу `GroupV3`,
         сохранённые сообщения и метаданные читаются без изменений. Когда
         `logos-chat` починит персистентность, слой поправим.
-  - [ ] Пункт 3: PR/issue в `embedded-logos-delivery` (`Edge` и каталог
-        данных для `P2pConfig`); путь к `data/messaging.db` узла.
+  - [ ] Пункт 3: `embedded-logos-delivery` (`Edge` и каталог данных для
+        `P2pConfig`). Патч готов и проверен (2026-12-24):
+        `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`, ветка
+        `embedded-p2p-mode-data-dir` в `/tmp/logos-chat-main`; `data_dir`
+        переносит `messaging.db`, `Edge` стартует, но на `logos.dev` не
+        нашёл lightpush/filter-пиров и не доставил. Нужно: `gh auth login`
+        или пуш вручную, создать PR/issue в `logos-chat`.
   - [ ] Кросс-сборка `liblogosdelivery` + Rust под Android arm64 (запуск на
         устройстве), затем iOS на GitHub Actions; RLN на мобильных.
   - [ ] Первый этап: Чаты и Каналы как в Logos — доменная модель, адаптер
