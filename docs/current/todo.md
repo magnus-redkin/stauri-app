@@ -22,11 +22,16 @@
         (`relayCount`→0, `Unable to send within the delivery window`), в
         пробнике повторы; отложенный коммит `GroupV3` в `libchat` фактически
         одноразовый — в список правок upstream.
-  - [ ] Пункт 2: своё хранение сообщений через `message-store` и слой бесед
-        (пока `logos-chat` не чинит персистентность/`history_only`); путь к
-        данным узла или опция в библиотеке.
+  - [x] Пункт 2 (2026-12-24): в `probe-rs` своё хранение в `app.db` —
+        сообщения через `message-store` из ревизии `logos-chat` `25f062a`
+        (направление, отправитель, `message_id`, `delivered`), беседы в
+        таблице `app_conversations` (класс, протокол, название/описание
+        группы, участники, `live`). `probe_rs.py persist`: после перезапуска
+        `libchat` теряет созданную direct-беседу и группу `GroupV3`,
+        сохранённые сообщения и метаданные читаются без изменений. Когда
+        `logos-chat` починит персистентность, слой поправим.
   - [ ] Пункт 3: PR/issue в `embedded-logos-delivery` (`Edge` и каталог
-        данных для `P2pConfig`).
+        данных для `P2pConfig`); путь к `data/messaging.db` узла.
   - [ ] Кросс-сборка `liblogosdelivery` + Rust под Android arm64 (запуск на
         устройстве), затем iOS на GitHub Actions; RLN на мобильных.
   - [ ] Первый этап: Чаты и Каналы как в Logos — доменная модель, адаптер

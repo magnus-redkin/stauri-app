@@ -513,6 +513,23 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
     module. `libchat` does not store message content itself: the application
     writes it through `message-store`. Upstream `main` has the same
     limitation.
+  - **Own storage (point 2, 2026-12-24):** in `probe-rs`, `app.db` sits next
+    to `chat.db`. Message bodies go through `message-store` from the same
+    `logos-chat` revision (`message_store_*` tables: direction, sender,
+    `message_id`, `delivered` marked on `MessageDelivered`); conversations
+    go into the probe's own `app_conversations` table: direct/group class,
+    protocol, group title and description, members, created and last-activity
+    time; `chat_id` equals `convo_id` for now. `probe_rs.py persist` checks
+    this across a restart: on the invited side `libchat` keeps only the
+    direct conversation live (`GroupV1`, `live: true`, yet `can_send: false`),
+    while the direct conversation created by the peer and the `GroupV3` group
+    disappear (`live: false`); messages, directions, senders, metadata and
+    members read back from `app.db` unchanged. The `history CONVO [LIMIT]`
+    and `conversations` commands return the stored data with a `live` flag.
+    No `MessageDelivered` events arrived in this devnet run (lossy network);
+    the `delivered` flag is covered by `cargo test` unit tests in `probe-rs`.
+    When `logos-chat` fixes persistence, the conversation layer will be
+    adjusted to it.
   - The embedded node writes `data/messaging.db` relative to the process's
     current directory; the probe starts profiles with `cwd` set to the profile
     directory. Stauri will need control over that path or a library option.
@@ -599,9 +616,10 @@ Open:
 - The real memory use of the embedded stack, whether the node has a light
   mode, whether a node shared with `status-go` is needed.
 - RLN on mobile and cross-building `liblogosdelivery` for Android/iOS.
-- Whether conversations and the address survive a restart with `LoadOrCreate`
-  (instead of the module's `history_only`); how to derive `DbKey` from the
-  Stauri profile.
+- The address and installation survive a restart with `LoadOrCreate`;
+  `libchat` restores conversations only in part (`GroupV1` join), so the
+  probe keeps its own storage in `app.db` (2026-12-24). How to derive `DbKey`
+  from the Stauri profile.
 - How special mode is switched on: control messages or a PR to the Logos
   protobuf/contract.
 - Who verifies clearance and how: an owner/admin signature at the start, an
