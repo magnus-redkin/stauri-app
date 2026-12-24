@@ -413,6 +413,15 @@ Fallbacks if the embedded node is still heavy: a node shared with `status-go`
 through `open_with_transport`; a light client without relay; an issue/PR to
 Logos asking for an edge mode for mobile.
 
+**Rust probe results (2026-12-24, revision `25f062a`):** one embedded process
+uses ~97–98 MB RSS idle and ~100 MB under load, 6–15% CPU while exchanging.
+That is ~4 times less than the `logoscore` stack (~411–418 MB), but still
+noticeable on a phone. The node runs in `Core` mode: `DeliveryConfig` has an
+`Edge` mode, but `P2pConfig` from `embedded-logos-delivery` exposes only
+`preset`, `port` and `log_level`, so `logos_chat::open` cannot reach `Edge`.
+The embedded node also writes `data/messaging.db` into the process's current
+working directory, not next to the chat database. Details in §7.1.
+
 ## 7. Test applications
 
 Each one is a separate GitHub repository. This is also where its notes
@@ -468,6 +477,23 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   - Not tested yet: compatibility with Basecamp/Chat, inviting a
     `history_only` conversation back from a live member, long-running
     stability.
+  - **Rust probe (`probe-rs` + `probe_rs.py`)**—`logos-chat` embedded in the
+    process through `logos_chat::open`, without `logoscore`/`chat_module`/Qt.
+    1:1 (seconds), a three-profile group (roster, three directions) and the
+    resource measurement pass. ~97–98 MB RSS idle and ~100 MB under load per
+    process, 6–15% CPU—against ~411–418 MB for the `logoscore` stack.
+  - **Restart:** `IdentityMode::LoadOrCreate` keeps the address and
+    installation, but conversations do not come back usable:
+    `save_conversation` is called only for a `GroupV1` join, `load_convo`
+    knows only `GroupV1`, and a created direct conversation is not stored at
+    all. After a restart the invited side lists conversations with
+    `can_send: false` and no `convo_type`—the same `history_only` as the
+    module. `libchat` does not store message content itself: the application
+    writes it through `message-store`. Upstream `main` has the same
+    limitation.
+  - The embedded node writes `data/messaging.db` relative to the process's
+    current directory; the probe starts profiles with `cwd` set to the profile
+    directory. Stauri will need control over that path or a library option.
 
 ### 7.2. `logos-delivery`—message delivery
 
