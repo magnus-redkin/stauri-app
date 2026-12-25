@@ -314,3 +314,9 @@ Waku) → **чат** (`libchat` из репозитория `logos-chat`) → **
   добавляются в store как fixed-output.
 - **`events.jsonl`** — все события `probe-rs` прогона, по одному JSON в
   строке с отметкой времени `at`; рядом `build-manifest.json`.
+- **Матрица (`scripts/matrix.py`)** — набор конфигураций `roundtrip`
+  (`core-core`, `edge-core-p0`, `edge-edge-p0`, `edge-edge-p3` и т. д.), по
+  несколько прогонов с чистым состоянием; итоги — `results.jsonl` и
+  `summary.txt`, логи — `trial-<n>/{alice,bob}/`. Строка `TIMING` в выводе —
+  секунды на шаги (`ready_s`, `invite_s`, `hello_s`, `reply_s`); в заголовке
+  прогона — `network` (TUN-интерфейсы и устройство маршрута до entry-узла).

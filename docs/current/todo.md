@@ -41,11 +41,12 @@
         можно отдельно. Патч — `stauri-logos-chat/env/patches/logos-chat/`.
         Среда сборки `stauri-logos-chat/env/` (`reference|trace|edge`,
         точная `0.39.1`): preset `logos.test` в `0.39.1` устарел (патч
-        `0001`); на `0.39.1` `Edge ↔ Edge` без паузы теряет hello в 2 из 4
-        (`startupCatchUp` cutoff, `checkStore` только при смене
-        готовности). Следующее: патч догона темы при подписке в
-        `env/patches/logos-delivery/`, повторно сравнить отправку
-        `0.39.1`/`0.41.0`. Нужно:
+        `0001`). Матрица без VPN (`scripts/matrix.py`, по 10): `Core ↔
+        Core` 10/10; `Edge ↔ Core` p0 1/10; `Edge ↔ Edge` p0 3/10, p3
+        10/10; `0.41.0` 4/10 при p0 и p3. Отправка `0.39.1` без VPN без
+        ошибок (40 отправок), на `0.41.0` 9/20 с `Failed to send message`.
+        Следующее: патч догона темы при подписке в
+        `env/patches/logos-delivery/`. Нужно:
         issue/исправления в `logos-delivery`, затем PR в `logos-chat`
         (`gh auth login` или пуш вручную).
   - [ ] Кросс-сборка `liblogosdelivery` + Rust под Android arm64 (запуск на

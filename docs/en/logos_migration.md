@@ -617,12 +617,23 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
       The patch `0001-logos-test-preset-current-fleet.patch` carries over
       the peer ids, mix keys and kad bootstrap nodes (port 30304) from
       `0.41.0`; without it `reference` cannot join the live network;
-    - with the patch `Core ↔ Core` passes (8–13 relay peers), `Edge ↔ Edge`
-      with a 3 s pause passes (lightpush propagates in 0.18–0.6 s; no send
-      failures as on `0.41.0` were seen—to be re-checked), and with no
-      pause 2 of 4 runs lost `hello-from-bob` (60 s wait; hello leaves
-      0.08–0.65 s after `conversation_started`, the invitation arrives from
-      history 5–11 s after it was sent);
+    - **the `scripts/matrix.py` matrix without the VPN (2026-12-25, 10
+      runs per configuration, 60 s wait, `PROBE_LOG_LEVEL=DEBUG`; all runs
+      went directly through `wlp0s20f3`, no tunnel, and the network path is
+      written into the run header):** `Core ↔ Core`—10/10;
+      `Edge ↔ Core` (`Edge` receiving) with no pause—1/10;
+      `Edge ↔ Edge` with no pause—3/10, with a 3 s pause—10/10;
+      `Edge ↔ Edge` on `0.41.0`—4/10 both with and without the 3 s pause.
+      On `0.39.1` the losses are always the same: `hello-from-bob` leaves
+      0.2–0.6 s after `conversation_started` and lands in the subscription
+      window; a `Core` sender (relay, ~0.2 s) almost always lands in it, an
+      `Edge` sender (lightpush takes longer) less often. Sending on `0.39.1`
+      never failed without the VPN (0 errors in 40 sends from `Edge`), while
+      on `0.41.0` 9 of 20 runs still have `Failed to send message` (mix
+      window, `delivery window`): the earlier send problems are a property
+      of `0.41.0`, not of the VPN. On `0.41.0` the 3 s pause does not help:
+      4 of 10 runs never saw the invitation within 60 s (from history it
+      comes after ~65 s), one lost the reply;
     - **the mechanism in `0.39.1` differs from `0.41.0`:** the
       subscription to a new content topic leaves after
       `EdgeFilterSubLoopDebounce = 1 s`; Store catch-up is done by
