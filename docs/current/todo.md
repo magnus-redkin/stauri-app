@@ -38,8 +38,14 @@
         и ненадёжная отправка без relay (mix lightpush 5 с, недоступные
         lightpush-пиры, окно 15 с). PR с `mode`/`data_dir` пока не
         предлагать, пока `Edge` не исправлен в `logos-delivery`; `data_dir`
-        можно отдельно. Черновик патча —
-        `stauri-logos-chat/tmp/upstream-p2p-mode-data-dir.patch`. Нужно:
+        можно отдельно. Патч — `stauri-logos-chat/env/patches/logos-chat/`.
+        Среда сборки `stauri-logos-chat/env/` (`reference|trace|edge`,
+        точная `0.39.1`): preset `logos.test` в `0.39.1` устарел (патч
+        `0001`); на `0.39.1` `Edge ↔ Edge` без паузы теряет hello в 2 из 4
+        (`startupCatchUp` cutoff, `checkStore` только при смене
+        готовности). Следующее: патч догона темы при подписке в
+        `env/patches/logos-delivery/`, повторно сравнить отправку
+        `0.39.1`/`0.41.0`. Нужно:
         issue/исправления в `logos-delivery`, затем PR в `logos-chat`
         (`gh auth login` или пуш вручную).
   - [ ] Кросс-сборка `liblogosdelivery` + Rust под Android arm64 (запуск на

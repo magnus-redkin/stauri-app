@@ -533,7 +533,8 @@ issue/PR в Logos с просьбой об edge-режиме для мобиль
     `messaging.db` в заданном каталоге и ничего в `cwd`; `mode = "Edge"`
     доходит до ядра (`relay=false rlnRelay=false store=false filter=false
     lightPush=false peerExchange=true rendezvous=false`).
-  - **Что выяснилось про `Edge` (2026-12-25):** сервисных пиров узел
+  - **Что выяснилось про `Edge` (2026-12-25, библиотека
+    `v0.41.0-g686d3b`):** сервисных пиров узел
     находит сам — через интерес `/logos/delivery` в kademlia
     (`Service lookup complete service=/logos/delivery found=30`, записи
     обоих кластеров, чужие отбрасываются после WakuMetadata);
@@ -573,6 +574,48 @@ issue/PR в Logos с просьбой об edge-режиме для мобиль
     relay), иначе `Edge` для чата не годится; `data_dir` можно предложить
     отдельно, он полезен и в `Core`. PR не создан ещё и потому, что GitHub
     не авторизован.
+  - **Воспроизводимая среда сборки и точная `0.39.1` (2026-12-25):**
+    прошлые прогоны шли с `liblogosdelivery` `v0.41.0-g686d3b` из
+    `delivery_module`, а `logos-chat` `25f062a` закреплён на
+    `logos-delivery` `991d9dff` (`v0.39.1-g991d9d`), то есть проверялась
+    не та пара. Теперь в `stauri-logos-chat/env/` есть flake с
+    закреплёнными `logos-chat`, `logos-delivery`, `nixpkgs` и
+    `rust-overlay`; `scripts/env-fetch.sh` один раз скачивает всё нужное
+    (на этой машине IPv6 до Fastly ломает TLS, поэтому
+    `scripts/env-ipv4-prefetch.py` докачивает исходники по IPv4 и кладёт их
+    в store с проверкой sha256; crates берутся из `~/.cargo`, если сеть не
+    отдаёт), `scripts/env-build.sh reference|trace|edge` собирает офлайн.
+    `reference` — библиотека как в `logos-chat` (уровень логов `FATAL`),
+    `trace` — она же с `TRACE` и патчами `env/patches/logos-delivery/`,
+    `edge` — та же библиотека плюс патч `logos-chat` для `mode`/`data_dir`
+    и feature `p2p-mode` в `probe-rs`. У каждой сборки `manifest.json`
+    (ревизии, sha256 библиотеки и `probe-rs`, версия, уровень логов,
+    патчи, toolchain) и `env.sh`; каждый прогон копирует манифест в свой
+    каталог, пишет заголовок в лог и все события в `events.jsonl`.
+    Находки:
+    - **preset `logos.test` в `0.39.1` устарел:** ключи шести узлов
+      `node-0x.*.logos.test.status.im` с тех пор сменились (peer id и
+      mix-ключи совпадают с preset `0.41.0`), каждый dial заканчивается
+      `Noise handshake, peer id don't match!`, relay-пиров 0. Патч
+      `0001-logos-test-preset-current-fleet.patch` переносит peer id,
+      mix-ключи и kad bootstrap (порт 30304) из `0.41.0`; без него
+      `reference` к живой сети не подключается;
+    - с патчем `Core ↔ Core` проходит (8–13 relay-пиров), `Edge ↔ Edge` с
+      паузой 3 с проходит (lightpush распространяет за 0.18–0.6 с; провалов
+      отправки, как на `0.41.0`, не было — проверить повторно), а с
+      нулевой паузой из 4 прогонов 2 потеряли `hello-from-bob` (ждали
+      60 с; hello уходит через 0.08–0.65 с после `conversation_started`,
+      приглашение в истории приходит через 5–11 с после отправки);
+    - **механизм в `0.39.1` другой, чем в `0.41.0`:** подписка на новый
+      content topic уходит через `EdgeFilterSubLoopDebounce = 1 с`;
+      догон из Store делает `startupCatchUp`, который берёт `cutoff` в
+      момент старта прохода и запрашивает `[since, cutoff)`, а `checkStore`
+      запускается только при смене готовности приёма
+      (`updateReceiveReadiness`). Если тема добавлена на уже здоровый шард,
+      готовность не меняется, `checkStore` не вызывается, `cutoff` уже
+      прошёл — сообщение из окна теряется навсегда. Исправление в
+      `logos-delivery` (догон по теме при подписке) — следующий шаг,
+      патчем в `env/patches/logos-delivery/`.
 
 ### 7.2. `logos-delivery` — доставка сообщений
 

@@ -548,7 +548,8 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
     `mode = "Edge"` reaches the kernel (`relay=false rlnRelay=false
     store=false filter=false lightPush=false peerExchange=true
     rendezvous=false`).
-  - **What the `Edge` investigation showed (2026-12-25):** the node finds
+  - **What the `Edge` investigation showed (2026-12-25, library
+    `v0.41.0-g686d3b`):** the node finds
     service peers on its own through the `/logos/delivery` interest in
     kademlia (`Service lookup complete service=/logos/delivery found=30`;
     records of both clusters, foreign ones are dropped after WakuMetadata);
@@ -589,6 +590,50 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
     without relay), otherwise `Edge` is not fit for chat; `data_dir` can be
     proposed separately, it is useful in `Core` too. No PR exists also
     because GitHub is not authenticated.
+  - **A reproducible build environment and the exact `0.39.1`
+    (2026-12-25):** earlier runs used `liblogosdelivery` `v0.41.0-g686d3b`
+    from `delivery_module`, while `logos-chat` `25f062a` pins
+    `logos-delivery` `991d9dff` (`v0.39.1-g991d9d`), so the wrong pair was
+    being tested. `stauri-logos-chat/env/` now holds a flake with pinned
+    `logos-chat`, `logos-delivery`, `nixpkgs` and `rust-overlay`;
+    `scripts/env-fetch.sh` downloads everything once (on this machine IPv6
+    to Fastly breaks TLS, so `scripts/env-ipv4-prefetch.py` fetches sources
+    over IPv4 and adds them to the store after a sha256 check; crates come
+    from `~/.cargo` if the network refuses), and
+    `scripts/env-build.sh reference|trace|edge` builds offline.
+    `reference` is the library as `logos-chat` ships it (log level
+    `FATAL`), `trace` is the same library with `TRACE` and the patches in
+    `env/patches/logos-delivery/`, `edge` is the same library plus the
+    `logos-chat` patch for `mode`/`data_dir` and the `p2p-mode` feature in
+    `probe-rs`. Each build has a `manifest.json` (revisions, sha256 of the
+    library and `probe-rs`, version, log level, patches, toolchain) and an
+    `env.sh`; each run copies the manifest into its directory, writes a
+    header into the log and records every event in `events.jsonl`.
+    Findings:
+    - **the `logos.test` preset in `0.39.1` is stale:** the six
+      `node-0x.*.logos.test.status.im` nodes have rotated keys since (their
+      peer ids and mix keys match the `0.41.0` preset), every dial ends in
+      `Noise handshake, peer id don't match!`, and there are 0 relay peers.
+      The patch `0001-logos-test-preset-current-fleet.patch` carries over
+      the peer ids, mix keys and kad bootstrap nodes (port 30304) from
+      `0.41.0`; without it `reference` cannot join the live network;
+    - with the patch `Core ↔ Core` passes (8–13 relay peers), `Edge ↔ Edge`
+      with a 3 s pause passes (lightpush propagates in 0.18–0.6 s; no send
+      failures as on `0.41.0` were seen—to be re-checked), and with no
+      pause 2 of 4 runs lost `hello-from-bob` (60 s wait; hello leaves
+      0.08–0.65 s after `conversation_started`, the invitation arrives from
+      history 5–11 s after it was sent);
+    - **the mechanism in `0.39.1` differs from `0.41.0`:** the
+      subscription to a new content topic leaves after
+      `EdgeFilterSubLoopDebounce = 1 s`; Store catch-up is done by
+      `startupCatchUp`, which takes `cutoff` when the pass starts and
+      queries `[since, cutoff)`, and `checkStore` runs only when receive
+      readiness changes (`updateReceiveReadiness`). If the topic is added
+      to an already healthy shard, readiness does not change, `checkStore`
+      is not called, the `cutoff` has passed, and a message from the window
+      is lost forever. A fix in `logos-delivery` (per-topic catch-up on
+      subscribe) is the next step, as a patch in
+      `env/patches/logos-delivery/`.
 
 ### 7.2. `logos-delivery`—message delivery
 
