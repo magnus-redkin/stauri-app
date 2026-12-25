@@ -228,6 +228,15 @@ Waku) → **чат** (`libchat` из репозитория `logos-chat`) → **
   каждом подписанном шарде) и Store-пир. `checkStore` (новый проход
   догона) вызывается только при её смене; тема на уже здоровом шарде
   смены не вызывает.
+- **Догон темы при подписке (`0002-catch-up-topic-on-subscribe.patch`)**
+  (`0.39.1`) — исправление окна: при добавлении темы запоминается время
+  подписки, и после появления live-пути темы (relay `READY` в `Core` или
+  `OnFilterSubscribeEvent` в `Edge`) из Store добираются её сообщения за
+  `[since − DelayExtra, now + DelayExtra]`, повтор через
+  `TopicCatchUpRetryPeriod` = 2 с.
+- **`OnFilterSubscribeEvent`** — событие `waku_filter_v2/client.nim` после
+  успешного RPC подписки на filter; несёт `pubsubTopic` и список
+  `contentTopics`. По нему `Edge` узнаёт, что filter-подписка темы активна.
 
 ### Здоровье узла
 

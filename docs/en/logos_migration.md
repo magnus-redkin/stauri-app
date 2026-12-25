@@ -642,9 +642,37 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
       readiness changes (`updateReceiveReadiness`). If the topic is added
       to an already healthy shard, readiness does not change, `checkStore`
       is not called, the `cutoff` has passed, and a message from the window
-      is lost forever. A fix in `logos-delivery` (per-topic catch-up on
-      subscribe) is the next step, as a patch in
-      `env/patches/logos-delivery/`.
+      is lost forever. The fix in `logos-delivery` (per-topic catch-up on
+      subscribe) is patch `0002`, see below;
+    - **per-topic catch-up on subscribe — patch
+      `0002-catch-up-topic-on-subscribe.patch` and the matrix after it
+      (2026-12-25):** in `stauri-logos-chat/env/patches/logos-delivery/`;
+      it changes only `recv_service.nim` (`0.39.1`). On
+      `ContentTopicSubscribedEvent` the receive service records the
+      subscribe time. In `Core` the catch-up runs at once when relay is
+      `READY` and a Store peer is known; in `Edge` it runs when the filter
+      confirms the subscription (`OnFilterSubscribeEvent`, emitted by
+      `waku_filter_v2/client.nim` after a successful RPC). While the live
+      path of the topic is not ready, it waits in `pendingTopicCatchUps`
+      and is caught up on the transition to online
+      (`updateReceiveReadiness`). The Store query covers one topic over
+      `[since − DelayExtra, now + DelayExtra]`: hashes first
+      (`includeData: false`), then the missing messages via
+      `getMissingMsgsFromStore` and `processIncomingMessage(..., History)`—
+      the same path as `checkStore`. The query repeats after
+      `TopicCatchUpRetryPeriod` = 2 s (a message may reach the archive
+      later); duplicates are dropped through `recentReceivedMsgs`. The
+      matrix on the `trace`/`edge` builds with patches `0001` and `0002`
+      (10 runs each, no VPN, `wlp0s20f3`): `Core ↔ Core`—10/10 (hello
+      0.74–1.72 s); `Edge ↔ Core` p0—10/10 (hello 0.97–6.75 s);
+      `Edge ↔ Edge` p0—10/10 (hello 0.77–2.45 s); `Edge ↔ Edge` p3—10/10
+      (hello 0.65–0.94 s). Every `Edge ↔ Core` and `Edge ↔ Edge` p0 run
+      has recovered `source=history` messages in the logs (1–5 per run);
+      the 3 s pause is no longer needed. A hello up to 6.75 s is the case
+      where the message reached the archive only before the second query.
+      The `0.41.0` problem (mix window, `TopicRecord`, ~1 s window) is not
+      fixed by this patch—it has a different mechanism; the patch targets
+      `0.39.1`.
 
 ### 7.2. `logos-delivery`—message delivery
 

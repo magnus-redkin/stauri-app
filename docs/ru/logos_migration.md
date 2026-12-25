@@ -625,8 +625,35 @@ issue/PR в Logos с просьбой об edge-режиме для мобиль
       (`updateReceiveReadiness`). Если тема добавлена на уже здоровый шард,
       готовность не меняется, `checkStore` не вызывается, `cutoff` уже
       прошёл — сообщение из окна теряется навсегда. Исправление в
-      `logos-delivery` (догон по теме при подписке) — следующий шаг,
-      патчем в `env/patches/logos-delivery/`.
+      `logos-delivery` (догон по теме при подписке) — патч `0002`, см.
+      ниже;
+    - **догон темы при подписке — патч
+      `0002-catch-up-topic-on-subscribe.patch` и матрица после него
+      (2026-12-25):** в `stauri-logos-chat/env/patches/logos-delivery/`;
+      меняет только `recv_service.nim` (`0.39.1`). На
+      `ContentTopicSubscribedEvent` служба приёма запоминает время
+      подписки. В `Core` догон идёт сразу, когда relay `READY` и есть
+      Store-пир; в `Edge` — когда фильтр подтвердил подписку
+      (`OnFilterSubscribeEvent`, испускается `waku_filter_v2/client.nim`
+      после успешного RPC). Пока live-путь темы не готов, она ждёт в
+      `pendingTopicCatchUps` и добирается при переходе в online
+      (`updateReceiveReadiness`). Запрос в Store идёт по одной теме за
+      `[since − DelayExtra, now + DelayExtra]`: сначала только хэши
+      (`includeData: false`), затем недостающие сообщения через
+      `getMissingMsgsFromStore` и `processIncomingMessage(..., History)` —
+      тот же путь, что у `checkStore`. Запрос повторяется через
+      `TopicCatchUpRetryPeriod` = 2 с (сообщение могло дойти до архива
+      позже), дубли отбрасываются по `recentReceivedMsgs`. Матрица на
+      сборках `trace`/`edge` с патчами `0001` и `0002` (по 10 прогонов,
+      без VPN, `wlp0s20f3`): `Core ↔ Core` — 10/10 (hello 0.74–1.72 с);
+      `Edge ↔ Core` p0 — 10/10 (hello 0.97–6.75 с); `Edge ↔ Edge` p0 —
+      10/10 (hello 0.77–2.45 с); `Edge ↔ Edge` p3 — 10/10 (hello
+      0.65–0.94 с). Во всех прогонах `Edge ↔ Core` и `Edge ↔ Edge` p0 в
+      логах есть восстановленные сообщения `source=history` (1–5 на
+      прогон); пауза 3 с больше не нужна. Задержка hello до 6.75 с — это
+      случай, когда сообщение попало в архив только ко второму запросу.
+      Проблема `0.41.0` (mix-окно, `TopicRecord`, окно ~1 с) этим патчем
+      не решена — у неё другой механизм, патч относится к `0.39.1`.
 
 ### 7.2. `logos-delivery` — доставка сообщений
 
