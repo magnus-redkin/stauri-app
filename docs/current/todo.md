@@ -49,9 +49,12 @@
         Core` 10/10; `Edge ↔ Core` p0 10/10 (hello 0.97–6.75 с); `Edge ↔
         Edge` p0 10/10 (hello 0.77–2.45 с); `Edge ↔ Edge` p3 10/10; во всех
         прогонах `Edge` есть восстановленные `source=history`. `0.41.0` не
-        патчен (другой механизм). Следующее: issue/PR в `logos-delivery`
-        (патчи `0001` и `0002`), затем PR в `logos-chat` (`gh auth login`
-        или пуш вручную).
+        патчен (другой механизм). Отправлено в `logos-delivery`: issue
+        https://github.com/logos-messaging/logos-delivery/issues/5051 и PR
+        https://github.com/logos-messaging/logos-delivery/pull/5052
+        (патч `0002` против `release/v0.39.2`; в `master` другая модель
+        backfill — `TopicRecord`, там нужна отдельная адаптация, частично
+        её закрывает #4848). Следующее: PR в `logos-chat` (`mode`/`data_dir`).
   - [ ] Кросс-сборка `liblogosdelivery` + Rust под Android arm64 (запуск на
         устройстве), затем iOS на GitHub Actions; RLN на мобильных.
   - [ ] Первый этап: Чаты и Каналы как в Logos — доменная модель, адаптер
