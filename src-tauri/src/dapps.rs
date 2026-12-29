@@ -48,6 +48,62 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 const LOOPBACK: &str = "127.0.0.1,localhost,::1";
 /// File that records where a plugin was installed from, for update checks.
 const SOURCE_FILE: &str = "source";
+/// File with the permissions the user approved for the installed version.
+/// Host functions read this file, not the manifest, so editing the manifest on
+/// disk does not grant new rights.
+const APPROVED_FILE: &str = "approved.json";
+
+/// The permissions the user approved for one installed version.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ApprovedPermissions {
+    version: String,
+    permissions: Vec<String>,
+}
+
+/// Order- and duplicate-insensitive view of a permission list.
+fn normalized_permissions(permissions: &[String]) -> Vec<String> {
+    let mut list: Vec<String> = permissions
+        .iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    list.sort();
+    list.dedup();
+    list
+}
+
+/// Whether `approved` and `requested` name the same set of permissions.
+fn permissions_match(approved: &[String], requested: &[String]) -> bool {
+    normalized_permissions(approved) == normalized_permissions(requested)
+}
+
+/// Writes the approved permissions of `version` into the plugin directory.
+fn write_approved(app_root: &Path, version: &str, permissions: &[String]) -> AppResult<()> {
+    let approved = ApprovedPermissions {
+        version: version.to_string(),
+        permissions: normalized_permissions(permissions),
+    };
+    let bytes = serde_json::to_vec_pretty(&approved)
+        .map_err(|e| AppError::internal(format!("approved permissions: {e}")))?;
+    let path = app_root.join(APPROVED_FILE);
+    std::fs::write(&path, bytes).map_err(|e| AppError::io(format!("{}: {e}", path.display())))
+}
+
+/// The approved permissions of `version`, or the manifest's list for an install
+/// made before approved permissions were recorded.
+fn installed_permissions(app_root: &Path, version: &str) -> Vec<String> {
+    if let Ok(bytes) = std::fs::read(app_root.join(APPROVED_FILE))
+        && let Ok(approved) = serde_json::from_slice::<ApprovedPermissions>(&bytes)
+        && approved.version == version
+    {
+        return approved.permissions;
+    }
+    std::fs::read(app_root.join(version).join("manifest.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<DappManifest>(&b).ok())
+        .map(|m| normalized_permissions(&m.stauri.permissions))
+        .unwrap_or_default()
+}
 
 /// The parts of an Extism manifest Stauri reads. Unknown fields are ignored so a
 /// dApp may carry its own data.
@@ -359,6 +415,14 @@ fn next_staging() -> u64 {
 pub async fn dapp_install(manifest_url: String) -> AppResult<InstalledDapp> {
     let source = manifest_url.trim().to_string();
     let (manifest, bytes) = fetch_manifest(&source).await?;
+    let id = checked_id(&manifest.stauri.id)?;
+    if let Some(existing) = installed_source(&id)
+        && existing != source
+    {
+        return Err(AppError::config(format!(
+            "dApp {id} is already installed from another source; remove it first"
+        )));
+    }
     install_manifest(&source, manifest, bytes).await
 }
 
@@ -430,7 +494,11 @@ async fn install_manifest(
     }
     // The module must instantiate in the same sandbox it will run in. A file whose hash
     // matches but which does not load would install silently and fail only when opened.
-    if let Err(e) = build_plugin_at(&staging, Arc::new(Mutex::new(HashMap::new()))) {
+    if let Err(e) = build_plugin_at(
+        &staging,
+        Arc::new(Mutex::new(HashMap::new())),
+        &manifest.stauri.permissions,
+    ) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(AppError::network(format!(
             "module does not load in the sandbox: {}",
@@ -446,6 +514,7 @@ async fn install_manifest(
         .map_err(|e| AppError::io(format!("current: {e}")))?;
     std::fs::write(app_root.join(SOURCE_FILE), source)
         .map_err(|e| AppError::io(format!("source: {e}")))?;
+    write_approved(&app_root, &version, &manifest.stauri.permissions)?;
     remove_other_versions(&app_root, &version);
     drop(_guard);
     tracing::info!(id = %id, version = %version, "dApp installed");
@@ -471,7 +540,7 @@ fn remove_other_versions(app_root: &Path, keep: &str) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == keep || name == "current" || name == SOURCE_FILE {
+        if name == keep || name == "current" || name == SOURCE_FILE || name == APPROVED_FILE {
             continue;
         }
         if entry.path().is_dir() {
@@ -495,6 +564,8 @@ pub struct DappUpdate {
     pub name: String,
     pub from: String,
     pub to: String,
+    /// Every permission of the new manifest, as shown to the user.
+    pub permissions: Vec<String>,
     /// Permissions the new manifest adds to the ones already granted.
     pub permissions_added: Vec<String>,
 }
@@ -554,6 +625,7 @@ pub async fn dapp_check_updates() -> AppResult<Vec<DappUpdate>> {
             name: manifest.name.clone(),
             from: current,
             to: manifest.version.clone(),
+            permissions: normalized_permissions(&manifest.stauri.permissions),
             permissions_added,
         });
     }
@@ -563,11 +635,23 @@ pub async fn dapp_check_updates() -> AppResult<Vec<DappUpdate>> {
 
 /// Installs the newest version from the plugin's recorded source.
 ///
+/// `expected_version` and `expected_permissions` are what the user was shown
+/// when confirming the update (`DappUpdate.to` and `DappUpdate.permissions`).
+/// The manifest is fetched again here, so the check is repeated against the
+/// approved values: a manifest that changed in between — another version or
+/// another set of permissions — is refused and the update has to be checked
+/// and confirmed again.
+///
 /// # Errors
-/// `Config` when the plugin has no source or the manifest names another plugin;
+/// `Config` when the plugin has no source, the manifest names another plugin,
+/// or the fetched manifest differs from the approved version or permissions;
 /// otherwise the same errors as [`dapp_install`].
 #[tauri::command]
-pub async fn dapp_update(id: String) -> AppResult<InstalledDapp> {
+pub async fn dapp_update(
+    id: String,
+    expected_version: String,
+    expected_permissions: Vec<String>,
+) -> AppResult<InstalledDapp> {
     let id = checked_id(&id)?;
     let source = installed_source(&id)
         .ok_or_else(|| AppError::config("update: this plugin has no recorded source"))?;
@@ -575,6 +659,17 @@ pub async fn dapp_update(id: String) -> AppResult<InstalledDapp> {
     if checked_id(&manifest.stauri.id)? != id {
         return Err(AppError::config(
             "update: the manifest names another plugin",
+        ));
+    }
+    let expected_version = checked_version(&expected_version)?;
+    if manifest.version != expected_version {
+        return Err(AppError::config(
+            "update: the manifest changed since the check; check for updates again",
+        ));
+    }
+    if !permissions_match(&expected_permissions, &manifest.stauri.permissions) {
+        return Err(AppError::config(
+            "update: the manifest asks for other permissions than the approved ones; check for updates again",
         ));
     }
     let installed = install_manifest(&source, manifest, bytes).await?;
@@ -1087,29 +1182,34 @@ fn call_plugin(state: &ServerState, id: &str, function: &str, input: &str) -> Ap
     }
 }
 
-/// Builds the sandbox for an installed dApp.
+/// Builds the sandbox for an installed dApp with its approved permissions.
 fn build_plugin(
     id: &str,
     cache: Arc<Mutex<HashMap<String, (Instant, String)>>>,
 ) -> AppResult<Plugin> {
-    build_plugin_at(&dapp_dir(id)?, cache)
+    let root = dapps_root()?.join(id);
+    let version = std::fs::read_to_string(root.join("current"))
+        .map_err(|e| AppError::io(format!("dApp {id}: {e}")))?;
+    let version = checked_version(&version)?;
+    let permissions = installed_permissions(&root, &version);
+    build_plugin_at(&root.join(&version), cache, &permissions)
 }
 
 /// Builds the sandbox from a directory that holds `module.wasm` and `manifest.json`.
 ///
 /// WASI off, one host function, limits from the manifest. Used both on the installed
 /// copy and on a staged install, where it doubles as the "the module loads" check.
+/// `permissions` are the approved ones (the manifest's list during the staging check).
 fn build_plugin_at(
     dir: &Path,
     cache: Arc<Mutex<HashMap<String, (Instant, String)>>>,
+    permissions: &[String],
 ) -> AppResult<Plugin> {
     let manifest_bytes = std::fs::read(dir.join("manifest.json"))
         .map_err(|e| AppError::io(format!("manifest: {e}")))?;
     let manifest: DappManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|e| AppError::config(format!("manifest: {e}")))?;
-    let allowed: Vec<String> = manifest
-        .stauri
-        .permissions
+    let allowed: Vec<String> = permissions
         .iter()
         .filter_map(|p| {
             p.strip_prefix("http:")
@@ -1122,7 +1222,7 @@ fn build_plugin_at(
     let host_state = HostState {
         allowed,
         cache,
-        permissions: manifest.stauri.permissions.clone(),
+        permissions: permissions.to_vec(),
         notes: crate::notes::Store::open().ok(),
     };
     PluginBuilder::new(wasm)
@@ -2337,8 +2437,15 @@ mod tests {
             ("0.1.0", "0.2.0")
         );
         assert_eq!(update.permissions_added, vec!["notes".to_string()]);
+        assert_eq!(update.permissions, vec!["notes".to_string()]);
 
-        let updated = dapp_update("upd".to_string()).await.unwrap();
+        let updated = dapp_update(
+            "upd".to_string(),
+            update.to.clone(),
+            update.permissions.clone(),
+        )
+        .await
+        .unwrap();
         assert_eq!(updated.version, "0.2.0");
         let dir = root.join("dapps").join("upd");
         assert!(dir.join("0.2.0").is_dir());
@@ -2427,8 +2534,162 @@ mod tests {
         assert!(dir.join("0.2.0").is_dir());
         assert!(dir.join("current").is_file());
         assert!(dir.join("source").is_file());
+        assert!(dir.join(SOURCE_FILE).is_file());
         assert!(!dir.join("0.1.0").exists());
         assert!(!dir.join(".0.3.0.staging").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn permissions_compare_as_sets() {
+        let a = vec!["notes".to_string(), "notes.write".to_string()];
+        let b = vec![
+            "notes.write".to_string(),
+            "notes".to_string(),
+            "notes".to_string(),
+        ];
+        assert!(permissions_match(&a, &b));
+        assert!(!permissions_match(&a, &["notes".to_string()]));
+        assert!(!permissions_match(
+            &a,
+            &[
+                "notes".to_string(),
+                "notes.write".to_string(),
+                "messages".to_string()
+            ]
+        ));
+    }
+
+    #[test]
+    fn approved_permissions_survive_and_override_a_changed_manifest() {
+        let root = std::env::temp_dir().join(format!("stauri-approved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app = root.join("dapp");
+        std::fs::create_dir_all(app.join("1.0.0")).unwrap();
+        std::fs::write(
+            app.join("1.0.0").join("manifest.json"),
+            manifest("x", "u", "h", "\"notes\""),
+        )
+        .unwrap();
+        write_approved(&app, "1.0.0", &["notes".to_string()]).unwrap();
+        // The manifest on disk now asks for more; the approved list still rules.
+        std::fs::write(
+            app.join("1.0.0").join("manifest.json"),
+            manifest("x", "u", "h", "\"notes\",\"messages\""),
+        )
+        .unwrap();
+        assert_eq!(
+            installed_permissions(&app, "1.0.0"),
+            vec!["notes".to_string()]
+        );
+        // An install from before approved.json existed falls back to the manifest.
+        std::fs::remove_file(app.join(APPROVED_FILE)).unwrap();
+        assert_eq!(
+            installed_permissions(&app, "1.0.0"),
+            vec!["messages".to_string(), "notes".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_update_differing_from_the_approved_list_is_refused() {
+        let _root = test_data_dir();
+        let module = empty_module();
+        let hash = hex(&Sha256::digest(&module));
+        let module_base = serve(MapView::from([("/module.wasm".to_string(), module)]));
+        let files: Arc<Mutex<MapView<String, Vec<u8>>>> = Arc::new(Mutex::new(MapView::from([(
+            "/manifest.json".to_string(),
+            manifest_version(
+                "upd2",
+                "0.1.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "",
+            ),
+        )])));
+        let base = serve_shared(files.clone());
+        let address = format!("{base}/manifest.json");
+        dapp_install(address).await.unwrap();
+
+        // The publisher now asks for a permission the user never saw.
+        files.lock().unwrap().insert(
+            "/manifest.json".to_string(),
+            manifest_version(
+                "upd2",
+                "0.2.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "\"notes\"",
+            ),
+        );
+        let err = dapp_update("upd2".to_string(), "0.2.0".to_string(), Vec::new())
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("permissions"), "{}", err.message);
+        // A different version than the one approved is refused too.
+        let err = dapp_update(
+            "upd2".to_string(),
+            "0.3.0".to_string(),
+            vec!["notes".to_string()],
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("changed since the check"),
+            "{}",
+            err.message
+        );
+        // Nothing was replaced: the installed version is still 0.1.0.
+        let current =
+            std::fs::read_to_string(dapps_root().unwrap().join("upd2").join("current")).unwrap();
+        assert_eq!(current.trim(), "0.1.0");
+        // The approved list is what the user confirmed, so it succeeds.
+        let updated = dapp_update(
+            "upd2".to_string(),
+            "0.2.0".to_string(),
+            vec!["notes".to_string()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated.version, "0.2.0");
+    }
+
+    #[tokio::test]
+    async fn an_install_cannot_replace_a_plugin_from_another_source() {
+        let _root = test_data_dir();
+        let module = empty_module();
+        let hash = hex(&Sha256::digest(&module));
+        let module_base = serve(MapView::from([("/module.wasm".to_string(), module)]));
+        let first = serve(MapView::from([(
+            "/manifest.json".to_string(),
+            manifest_version(
+                "swap",
+                "0.1.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "",
+            ),
+        )]));
+        let second = serve(MapView::from([(
+            "/manifest.json".to_string(),
+            manifest_version(
+                "swap",
+                "0.1.0",
+                &format!("{module_base}/module.wasm"),
+                &hash,
+                "\"messages\"",
+            ),
+        )]));
+        dapp_install(format!("{first}/manifest.json"))
+            .await
+            .unwrap();
+        let err = dapp_install(format!("{second}/manifest.json"))
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("another source"), "{}", err.message);
+        // Reinstalling from the recorded source still works.
+        dapp_install(format!("{first}/manifest.json"))
+            .await
+            .unwrap();
     }
 }

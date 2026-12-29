@@ -38,6 +38,9 @@ Updates follow the same path; new permissions need fresh consent, a publisher ke
 ## 4. Host functions
 
 Permissions come from the manifest's `stauri.permissions` and are shown at install.
+The approved list is stored in `dapps/<id>/approved.json`; host functions read
+it, not the manifest on disk, so editing the manifest after install grants no
+new rights.
 
 | Function | Permission | Consent | What is reachable |
 |---|---|---|---|
@@ -118,7 +121,7 @@ The spike confirmed it: Extism 1.41 runs on `aarch64-linux-android` — the host
 - Module language is the author's choice. Market is Rust; the Notes plugin in `magnus-redkin/stauri-dapp-notes` is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain.
 - UI: served by a loopback server on a random port with a per-session token in the path, a network-less CSP; the bridge is `POST api/call` with `{function, input}`.
 - Address: a manifest URL, or a GitHub repository — `https://github.com/owner/repo`, its `releases/latest` page, or a link to a release asset. All of them resolve to `manifest.json` at the repository root, which the release pipeline updates, so the install link stays short and stable.
-- Updates: the address a plugin was installed from is recorded next to it. `dapp_check_updates` reads that address, compares versions and reports the permissions the new manifest adds; `dapp_update` stages the new module, checks that it instantiates, switches `current` and deletes the previous version immediately. Nothing updates without the user's confirmation.
+- Updates: the address a plugin was installed from is recorded next to it. `dapp_check_updates` reads that address, compares versions and reports the new version and its permissions; `dapp_update` fetches the manifest again and checks it against what the user confirmed (version and the full permission list), then stages the new module, checks that it instantiates, switches `current` and deletes the previous version immediately. A manifest that changed between the check and the install is refused. Installing a dApp whose id is already taken from another source is refused.
 - ENS: `wallet:ens-register` and `ens_quote`, `ens_register_request`, `ens_request_status`. The request queue and the confirmation dialog (account, price, password) live in the application; commit and register in `ens_eth.rs`. The plugin is `magnus-redkin/stauri-dapp-ens`, written in Nim (§13).
 - Extism needs rustc 1.96: the project pins it in `rust-toolchain.toml`.
 

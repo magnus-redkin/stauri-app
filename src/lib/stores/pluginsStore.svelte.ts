@@ -34,6 +34,8 @@ export interface DappUpdate {
   name: string;
   from: string;
   to: string;
+  /** Every permission of the new manifest, as shown to the user. */
+  permissions: string[];
   /** Permissions the new manifest adds to the ones already granted. */
   permissions_added: string[];
 }
@@ -100,7 +102,13 @@ export async function applyUpdate(entry: DappEntry): Promise<void> {
   pluginsState.updating = entry.id;
   pluginsState.error = '';
   try {
-    await invoke('dapp_update', { id: entry.id });
+    // The backend fetches the manifest again and checks it against exactly what
+    // the user saw here: a manifest that changed in between is refused.
+    await invoke('dapp_update', {
+      id: entry.id,
+      expectedVersion: update.to,
+      expectedPermissions: update.permissions,
+    });
     if (pluginsState.selected?.id === entry.id) closeDapp();
     await loadDapps();
   } catch (e) {
