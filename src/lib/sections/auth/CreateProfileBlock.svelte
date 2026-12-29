@@ -45,7 +45,7 @@
   }
 
   function submit() {
-    info(`[boot] create submit: passwordLength=${password.length}`);
+    info('[boot] create submit');
     const { error } = checkNewPassword(password, confirmation);
     submitError = error;
     if (!error) onCreate();

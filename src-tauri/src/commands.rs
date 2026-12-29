@@ -394,16 +394,16 @@ pub fn status_call(endpoint: String, body: String) -> crate::core::error::AppRes
     let res = crate::core::inprocess::backend()?.direct(&endpoint, &body);
     match &res {
         Ok(text) => {
-            let limit = if crate::core::trace::debug_enabled() {
-                4000
-            } else {
-                200
-            };
-            crate::core::trace::line(&format!(
-                "ok {endpoint} len={} text={}",
-                text.len(),
-                text.chars().take(limit).collect::<String>()
-            ));
+            // Debug trace only (see `core::trace`): release builds do not log
+            // call results. The preview is for diagnosing a sign-in on a
+            // development build.
+            if crate::core::trace::debug_enabled() {
+                crate::core::trace::line(&format!(
+                    "ok {endpoint} len={} text={}",
+                    text.len(),
+                    text.chars().take(4000).collect::<String>()
+                ));
+            }
         }
         Err(e) => crate::core::trace::line(&format!("err {endpoint} {e}")),
     }

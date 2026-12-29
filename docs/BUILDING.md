@@ -268,18 +268,19 @@ adb logcat -s stauri:V     # Rust (logcat logger, tag stauri)
 adb logcat -d | grep -i "libstatus\|UnsatisfiedLink\|FATAL\|AndroidRuntime"
 ```
 
-Bridge trace (a test feature, not disabled before release). The file
-`bridge-trace.log` lives in the application data directory and is written on
-every `status_call` (`call`, `ok`, `err`) and on frontend notes (`note`).
-`run-as` works only in a debug build:
+Bridge trace (debug builds only). The file `bridge-trace.log` lives in the
+application data directory and is written on every `status_call` (`call`, `ok`,
+`err`) and on frontend notes (`note`) only when the build is a debug build
+started with `STAURI_DEBUG_TRACE=1`; release builds do not create it and remove
+a leftover file at startup. `run-as` works only in a debug build:
 
 ```bash
 adb shell run-as com.magnus.stauri_app tail -n 50 bridge-trace.log
 adb shell run-as com.magnus.stauri_app rm -f bridge-trace.log   # before a new run
 ```
 
-The trace does not contain the password: only its length and the first 16
-characters of SHA-256. The `CallRPC` reply is a JSON-RPC envelope
+Passwords, seed phrases and anything derived from the password (length, hash)
+are never written to the trace. The `CallRPC` reply is a JSON-RPC envelope
 (`{"jsonrpc","id","result"}`); the settings fields are inside `result`.
 
 ## 9. Windows

@@ -488,9 +488,8 @@ pub async fn bootstrap_receiver(
         Err(e) => return Err(e),
     };
     crate::core::trace::line(&format!(
-        "pairing received account key={} passwordLen={}",
-        short_key(&account.key_uid),
-        account.password.len()
+        "pairing received account key={}",
+        short_key(&account.key_uid)
     ));
     // The mobile export shuts the backend down after a successful bootstrap, and on this
     // build the backend is the whole app. The profile has been handed over, so that

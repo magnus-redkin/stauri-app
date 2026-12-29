@@ -235,7 +235,6 @@ async function restartNodeForProviders(password: string, keyUid: string): Promis
 
   // A login error is not swallowed: without the node there is nothing to
   // continue with, so let the caller surface it.
-  await traceSecret('login', password);
   await loginAccount(password, keyUid);
   await waitForLoginReady(30000);
   await recoverIdentity();
@@ -335,7 +334,6 @@ export async function login(password: string, keyUid: string) {
   if (!statusState.backendRunning) return;
   if (!isWsOpen()) await openWs();
 
-  await traceSecret('login', password);
   await loginAccount(password, keyUid);
   await waitForLoginReady(30000);
   await recoverIdentity();
@@ -361,8 +359,7 @@ export async function login(password: string, keyUid: string) {
  * normal path here, not an exception — see `restartNodeForProviders`.
  */
 export async function createAccount(password: string) {
-  // Length only: the password itself never reaches the log.
-  info(`[boot] createAccount: backendRunning=${statusState.backendRunning} passwordLength=${password.length}`);
+  info(`[boot] createAccount: backendRunning=${statusState.backendRunning}`);
   if (!statusState.backendRunning) {
     error('[boot] createAccount: no backend port, nothing sent');
     // Silence here made the caller report "the backend created no profile" for a
@@ -388,7 +385,6 @@ export async function createAccount(password: string) {
     statusState.accountKeyUid = '';
   }
 
-  await traceSecret('create', password);
   info('[boot] createAccount: calling CreateAccountAndLogin');
   const createResult = await createAccountAndLogin(statusState.backendDataDir, password);
   if (createResult?.error) throw new Error(createResult.error);
@@ -542,8 +538,8 @@ export async function restoreAccount(
   password: string
 ): Promise<RestoreOutcome> {
   const words = mnemonic.trim().split(/\s+/);
-  // Length only: the phrase itself never reaches the log.
-  info(`[boot] restoreAccount: words=${words.length} passwordLength=${password.length}`);
+  // Only the word count: the phrase itself never reaches the log.
+  info(`[boot] restoreAccount: words=${words.length}`);
   if (!statusState.backendRunning) {
     error('[boot] restoreAccount: backend is not running, nothing sent');
     return 'restored';
@@ -559,7 +555,6 @@ export async function restoreAccount(
 
   if (local) {
     info('[boot] restoreAccount: profile is already on this device, logging in');
-    await traceSecret('restore-open', password);
     try {
       await loginAccount(password, phraseKeyUid!);
       await waitForLogin(30000);
@@ -581,7 +576,6 @@ export async function restoreAccount(
     return 'opened';
   }
 
-  await traceSecret('restore', password);
   const result = await restoreAccountAndLogin(statusState.backendDataDir, password, mnemonic);
   if (result?.error) throw new Error(result.error);
   info('[boot] restoreAccount: RestoreAccountAndLogin ok, waiting for node.login');
@@ -669,32 +663,6 @@ async function finishSignIn(password: string): Promise<void> {
 /** Waits for the `node.login` signal. */
 async function waitForLoginReady(timeoutMs: number): Promise<void> {
   return waitForLogin(timeoutMs);
-}
-
-/** Test trace: one line in bridge-trace.log through status_call. */
-async function traceNote(note: unknown): Promise<void> {
-  try {
-    await invoke('status_call', { endpoint: 'TraceNote', body: JSON.stringify(note) });
-  } catch {
-    /* tracing must not break the login */
-  }
-}
-
-/**
- * Test trace: password length and a SHA-256 prefix in bridge-trace.log.
- *
- * @param kind - Trace kind, for example `login` or `create`.
- * @param password - Profile password; only its length and hash prefix are
- * written, never the password itself.
- */
-async function traceSecret(kind: string, password: string): Promise<void> {
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password));
-    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-    await traceNote({ kind, len: password.length, sha256_16: hex.slice(0, 16) });
-  } catch {
-    /* tracing must not break the login */
-  }
 }
 
 
