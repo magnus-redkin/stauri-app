@@ -134,6 +134,9 @@
   import ChatLeft from "$lib/sections/chat/ChatLeft.svelte";
   import ChatHeaderIcons from "$lib/sections/chat/ChatHeaderIcons.svelte";
   import ChatMain from "$lib/sections/chat/ChatMain.svelte";
+  import NotesLeft from "$lib/sections/notes/NotesLeft.svelte";
+  import NotesMain from "$lib/sections/notes/NotesMain.svelte";
+  import { notesState, refreshNotes, resetNotes, watchNotes } from '$lib/stores/notesStore.svelte';
   import DappsLeft from "$lib/sections/dapps/DappsLeft.svelte";
   import { pluginsState, closeDapp } from '$lib/stores/pluginsStore.svelte';
   import DappsMain from "$lib/sections/dapps/DappsMain.svelte";
@@ -160,12 +163,14 @@
   const mobileHistoryBack = {
     get canBack() {
       if (activeSection === 'chat') return !!chatsState.selected;
+      if (activeSection === 'notes') return !!notesState.selectedId;
       if (activeSection === 'dapps') return !!pluginsState.selected || pluginsState.view === 'add';
       return false;
     },
     canForward: false,
     back: () => {
       if (activeSection === 'chat') setSelectedChat(null);
+      if (activeSection === 'notes') notesState.selectedId = '';
       if (activeSection === 'dapps') {
         closeDapp();
         pluginsState.view = 'list';
@@ -175,7 +180,7 @@
   };
 
   const SECTION_TITLES: Record<string, string> = {
-    home: 'Home', profile: 'Profile', chat: 'Chat', wallet: 'All accounts',
+    home: 'Home', profile: 'Profile', chat: 'Chat', notes: 'Notes', wallet: 'All accounts',
     dapps: 'dApps', settings: 'Settings',
   };
   function sectionTitle(id: string): string {
@@ -404,6 +409,25 @@
         loadChats();
       });
     }
+  });
+
+  /**
+   * Keeps the Notes section current while it is open.
+   *
+   * Entering the section asks the core module to refresh (outbox flush, history
+   * request and a full pull) and starts listening for `notes-changed`; coming back
+   * to the window refreshes again. There is no sync button: the core module's
+   * signal watcher also pulls when a record arrives live.
+   */
+  $effect(() => {
+    const section = activeSection;
+    const loggedIn = statusState.isLoggedIn;
+    if (section !== 'notes' || !loggedIn) return;
+    watchNotes();
+    void refreshNotes();
+    const onFocus = () => void refreshNotes();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   });
 
   /**
@@ -1790,6 +1814,9 @@
       if (chatsState.selected) setSelectedChat(null);
       else setRightPanel('contacts');
     }
+    // Notes opens at its list too: the editor stays open only until the section is
+    // left, and a phone needs the list back to pick another note.
+    if (id === 'notes') notesState.selectedId = '';
     // Same rule for dApps: the section opens at its list, not on the last plugin.
     if (id === 'dapps') {
       closeDapp();
@@ -1821,6 +1848,7 @@
     resetState();
     resetContacts();
     resetChats();
+    resetNotes();
     resetCommunities();
     resetDapps();
     resetWallet();
@@ -2013,6 +2041,12 @@
         {/if}
       {:else if activeSection === 'wallet' && mobileWalletAccounts}
         <WalletLeft />
+      {:else if activeSection === 'notes'}
+        {#if notesState.selectedId}
+          {@render rightPane()}
+        {:else}
+          {@render leftPane()}
+        {/if}
       {:else if activeSection === 'dapps'}
         {#if pluginsState.selected || pluginsState.view === 'add'}
           {@render rightPane()}
@@ -2043,6 +2077,8 @@
    <WalletLeft />
         {:else if activeSection === 'chat'}
                  <ChatLeft compact={isMobile} onSelectChat={(chat) => selectChat(chat.id)} />
+        {:else if activeSection === 'notes'}
+   <NotesLeft />
  {:else if activeSection === 'dapps'}
    <DappsLeft />
         {:else}
@@ -2107,6 +2143,8 @@ onSave={() => {
    <WalletMain compact={isMobile} />
  {:else if activeSection === 'chat'}
           <ChatMain />
+        {:else if activeSection === 'notes'}
+          <NotesMain />
  {:else if activeSection === 'dapps'}
           <DappsMain onOpenChat={handleOpenChat} />
  {:else}

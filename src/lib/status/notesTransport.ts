@@ -10,10 +10,10 @@
  * extra notes — they are the notes themselves, in transit — so they are hidden
  * rather than deleted.
  *
- * The ids come from Rust (`notes_transport_command`), which derives the topic the
- * same way the sync does and reads the pointer from local history without creating
- * anything: a profile that never used Notes gets no Notes community from opening
- * the chat list.
+ * The ids come from Rust (`notes_transport_command`, the Notes core module), which
+ * derives the topic the same way the module's pull does and reads the pointer from
+ * local history without creating anything: a profile that never used Notes gets no
+ * Notes community from opening the chat list.
  */
 import { invoke } from '@tauri-apps/api/core';
 import type { Community } from '$lib/status/types';
@@ -53,7 +53,7 @@ export async function notesTransport(publicKey: string): Promise<NotesTransport 
  * Records the community a pull reported, so the list hides it without asking.
  *
  * @param publicKey - The profile's key.
- * @param community - The community id from `notes_sync_command`.
+ * @param community - The community id reported by a Notes pull.
  */
 export function rememberNotesCommunity(publicKey: string, community: string): void {
   if (!community) return;

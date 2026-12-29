@@ -8,7 +8,7 @@
    * always visible.
    */
   import type { Snippet } from 'svelte';
-  import { ArrowLeft, ArrowRight, Home, User, MessageCircle, Wallet, Blocks, Settings } from 'lucide-svelte';
+  import { ArrowLeft, ArrowRight, Home, User, MessageCircle, NotebookPen, Wallet, Blocks, Settings } from 'lucide-svelte';
   import { updateState } from '$lib/stores/updaterState.svelte';
 
   let {
@@ -38,6 +38,7 @@
     { id: 'home', icon: Home, label: 'Home' },
     { id: 'profile', icon: User, label: 'Profile' },
     { id: 'chat', icon: MessageCircle, label: 'Chat' },
+    { id: 'notes', icon: NotebookPen, label: 'Notes' },
     { id: 'wallet', icon: Wallet, label: 'Wallet' },
     { id: 'dapps', icon: Blocks, label: 'dApps' },
     { id: 'settings', icon: Settings, label: 'Settings' },

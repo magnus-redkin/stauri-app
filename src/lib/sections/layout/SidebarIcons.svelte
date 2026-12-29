@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Home, User, MessageCircle, Wallet, Settings, Blocks } from "lucide-svelte";
+  import { Home, User, MessageCircle, NotebookPen, Wallet, Settings, Blocks } from "lucide-svelte";
   import { i18n } from '$lib/i18n';
   import { statusState } from '$lib/stores/statusStore.svelte';
 
@@ -22,6 +22,8 @@
     { id: 'home', icon: Home, label: 'Home' },
     { id: 'profile', icon: User, label: 'Profile' },
     { id: 'chat', icon: MessageCircle, label: 'Chat' },
+    // Notes is a core module alongside Messaging and Wallet, not a plugin.
+    { id: 'notes', icon: NotebookPen, label: 'Notes' },
     { id: 'wallet', icon: Wallet, label: 'Wallet' },
     // The community directory is a provider rather than a section of its own
     // (docs/ru/providers_and_dapps.md): it returns a list of addresses and the app performs

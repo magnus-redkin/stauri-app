@@ -11,8 +11,6 @@ import { i18n } from '$lib/i18n';
 import { formatError } from '$lib/utils/errors';
 import { warn } from '$lib/utils/log';
 import { withTheme } from '$lib/utils/pluginTheme';
-import { rememberNotesCommunity } from '$lib/status/notesTransport';
-import { statusState } from '$lib/stores/statusStore.svelte';
 
 /** One row of the section. Matches `DappEntry` in `src-tauri/src/dapps.rs`. */
 export interface DappEntry {
@@ -89,8 +87,9 @@ export async function refreshUpdates(): Promise<void> {
  * Installs the newer version of a plugin.
  *
  * The manifest is the only authority here, so a version that asks for permissions
- * the installed one did not have is confirmed separately: an update must not become
- * a way to read the notes log this plugin never had access to.
+ * the installed one did not have is confirmed separately: an update must not gain
+ * rights the user never approved. The backend re-fetches the manifest and checks
+ * it against the version and permission list shown here.
  */
 export async function applyUpdate(entry: DappEntry): Promise<void> {
   const update = pluginsState.updates[entry.id];
@@ -116,43 +115,6 @@ export async function applyUpdate(entry: DappEntry): Promise<void> {
   } finally {
     pluginsState.updating = '';
   }
-}
-
-let notesPull: Promise<void> | null = null;
-
-/**
- * How long opening a plugin waits for the notes sync, in milliseconds.
- *
- * @remarks
- * The sync reaches the mailserver, and a slow answer once held the panel for
- * about twelve seconds — on every open, not only the first. The pull is not
- * cancelled: it finishes in the background and the next list call sees its
- * records.
- */
-const OPEN_PULL_BUDGET_MS = 2000;
-
-/**
- * Pulls the notes history, called when a Notes-capable plugin opens.
- *
- * On open rather than once per session: a note written on another device reaches
- * status-go immediately, but the local log only gains it on a pull, so a session
- * that pulled once would keep showing stale notes until a restart. The pull also
- * creates the personal community on first use, which is why opening the section
- * alone does not trigger it. Concurrent opens share one request.
- */
-function pullNotes(): Promise<void> {
-  if (notesPull) return notesPull;
-  notesPull = invoke<{ community?: string }>('notes_sync_command')
-    .then((report) => {
-      // The pull may have just created the Notes community: hide it from the chat
-      // list at once rather than after the next transport lookup.
-      if (report?.community) rememberNotesCommunity(statusState.publicKey, report.community);
-    })
-    .catch((e) => warn('[notes] sync failed:', e))
-    .finally(() => {
-      notesPull = null;
-    });
-  return notesPull;
 }
 
 /** Adds whatever the address points at: a manifest installs, a page is registered. */
@@ -187,19 +149,9 @@ export async function openDapp(entry: DappEntry): Promise<void> {
       return;
     }
     // The panel switches at once, with "Opening...": the previous plugin must not
-    // stay on screen while the page is fetched, and the notes pull below is
-    // allowed to take its time in the background.
+    // stay on screen while the page is fetched.
     pluginsState.frameUrl = '';
     pluginsState.selected = entry;
-    // Fresh notes before the plugin reads them: its first `notes.list` must see
-    // what arrived while it was closed. The wait is bounded; see
-    // `OPEN_PULL_BUDGET_MS`.
-    if (entry.permissions.includes('notes')) {
-      await Promise.race([
-        pullNotes(),
-        new Promise<void>((resolve) => setTimeout(resolve, OPEN_PULL_BUDGET_MS)),
-      ]);
-    }
     pluginsState.frameUrl = withTheme(await invoke<string>('dapp_open', { id: entry.id }));
   } catch (e) {
     pluginsState.error = formatError(e);
@@ -242,13 +194,6 @@ export const PLUGIN_EXAMPLES: { id: string; icon: string; title: string; sub: st
     title: 'Market',
     sub: 'Plugin: coin list with prices, 24-hour change, volume and market cap',
     url: 'https://github.com/magnus-redkin/stauri-dapp-market',
-  },
-  {
-    id: 'notes',
-    icon: '✎',
-    title: 'Notes',
-    sub: 'Plugin: a notebook written in Nim — list, search and an editor',
-    url: 'https://github.com/magnus-redkin/stauri-dapp-notes',
   },
   {
     id: 'ens',

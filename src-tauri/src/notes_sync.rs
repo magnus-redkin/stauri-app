@@ -1,7 +1,8 @@
-//! Notes transport: the personal chat, the pointer and the community channel.
+//! Notes as a core module: the log transport, the commands and live updates.
 //!
-//! The integration spikes (`tests/integration/notes_*.sh`) proved this chain on a
-//! live fleet; this module runs it for the application:
+//! Notes are a permanent part of Stauri alongside Messaging and Wallet, not a
+//! plugin. The record format and the local log live in [`crate::notes`]; this
+//! module moves them between devices and keeps the local view current:
 //!
 //! 1. a personal chat whose topic is derived from the profile key — every device
 //!    computes the same id, so nothing is exchanged;
@@ -11,14 +12,18 @@
 //!    channel, which status-go encrypts and the store nodes keep for a late
 //!    device.
 //!
-//! Pull reads both histories and merges new records into the local log; flush
-//! sends whatever the outbox holds, oldest first, and forgets a record only once
-//! the channel accepted it. The merge rule lives in [`crate::notes`], so a
-//! re-delivery of the same record — a crash between send and settle, a retry
-//! after a failed send — changes nothing.
+//! There is no synchronisation procedure for the user: opening the section asks
+//! [`notes_refresh`], which sends the outbox, requests the mailserver history and
+//! reads every page of both chats; a `messages.new` signal for either chat
+//! schedules another pull ([`start_watcher`]). The merge rule lives in
+//! [`crate::notes`], so a re-delivery of the same record — a crash between send
+//! and settle, a retry after a failed send — changes nothing.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::core::error::{AppError, AppResult};
-use crate::notes::{NoteRecord, Store};
+use crate::notes::{Note, NoteRecord, Store};
 use serde_json::{Value, json};
 
 /// One flush at a time: two concurrent attempts would send the same queued
@@ -27,8 +32,15 @@ static FLUSH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Prefix of the pointer message that carries the community id.
 const POINTER_PREFIX: &str = "notes-community:";
-/// How many records to read from the channel in one pull.
+/// How many records to read from the channel in one page.
 const PAGE: u32 = 200;
+/// Upper bound of pages read for one chat. 100 pages of 200 messages is far
+/// beyond a realistic notes log and stops a broken cursor answer from looping.
+const MAX_PAGES: usize = 100;
+/// Event emitted to the interface when the notes changed (a write or a pull).
+const EVENT_CHANGED: &str = "notes-changed";
+/// Debounce after a live signal, so a burst of messages costs one pull.
+const LIVE_REFRESH_DELAY: Duration = Duration::from_millis(500);
 
 /// What one pull did.
 #[derive(Debug, Default, serde::Serialize)]
@@ -99,22 +111,48 @@ async fn rpc(method: &str, params: Value) -> AppResult<Value> {
     crate::core::inprocess::call_rpc(method, params).await
 }
 
+/// Reads every message of a chat.
+///
+/// `wakuext_chatMessages` returns the newest page first and a cursor for the
+/// next, older one. The loop follows the cursor until the history ends; a
+/// repeated or missing cursor and an empty page stop it, so an unexpected
+/// answer cannot spin forever.
 async fn chat_messages(chat_id: &str) -> AppResult<Vec<Value>> {
-    let res = rpc("wakuext_chatMessages", json!([chat_id, "", PAGE])).await?;
-    Ok(res
-        .get("messages")
-        .and_then(|m| m.as_array())
-        .cloned()
-        .unwrap_or_default())
+    let mut all: Vec<Value> = Vec::new();
+    let mut cursor = String::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for page in 0..MAX_PAGES {
+        let res = rpc("wakuext_chatMessages", json!([chat_id, cursor, PAGE])).await?;
+        let messages: Vec<Value> = res
+            .get("messages")
+            .and_then(|m| m.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let empty = messages.is_empty();
+        all.extend(messages);
+        let next = res
+            .get("cursor")
+            .and_then(|c| c.as_str())
+            .unwrap_or("")
+            .to_string();
+        if next.is_empty() || empty || !seen.insert(next.clone()) {
+            return Ok(all);
+        }
+        cursor = next;
+        if page + 1 == MAX_PAGES {
+            tracing::warn!(chat = %chat_id, "notes: history paging stopped at the page limit");
+        }
+    }
+    Ok(all)
 }
 
 /// Asks the mailserver for older messages. Does not wait for the answer.
 ///
 /// @remarks
 /// The request itself is a network round trip, and its completion only means the
-/// request was sent: messages arrive later, as signals. Awaiting it therefore
-/// bought nothing while holding the plugin's opening for seconds. The pull reads
-/// the local history at once; what the request brings shows up on the next pull.
+/// request was sent: messages arrive later, as signals, and the watcher pulls
+/// again when they do. The pull reads the local history at once; what the
+/// request brings shows up shortly after, without the user doing anything.
 fn fetch_history(chat_id: &str) {
     let chat = chat_id.to_string();
     tokio::spawn(async move {
@@ -133,10 +171,39 @@ fn fetch_history(chat_id: &str) {
 /// remembered and reused; a failed resolution is not cached.
 static RESOLVED: std::sync::Mutex<Option<(String, String, String)>> = std::sync::Mutex::new(None);
 
+/// Chats of the signed-in profile that the signal watcher follows.
+static WATCHED: std::sync::Mutex<Option<(String, Vec<String>)>> = std::sync::Mutex::new(None);
+
+fn watch_chat(key: &str, chat: &str) {
+    if chat.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = WATCHED.lock() {
+        match guard.as_mut() {
+            Some((cached_key, chats)) if cached_key == key => {
+                if !chats.iter().any(|c| c == chat) {
+                    chats.push(chat.to_string());
+                }
+            }
+            _ => *guard = Some((key.to_string(), vec![chat.to_string()])),
+        }
+    }
+}
+
+fn is_watched(chat: &str) -> bool {
+    WATCHED.lock().ok().is_some_and(|guard| {
+        guard
+            .as_ref()
+            .is_some_and(|(_, chats)| chats.iter().any(|c| c == chat))
+    })
+}
+
 async fn resolved_transport(key: &str, topic: &str) -> AppResult<(String, String)> {
     if let Some((cached_key, community, chat)) = RESOLVED.lock().ok().and_then(|g| g.clone())
         && cached_key == key
     {
+        watch_chat(key, topic);
+        watch_chat(key, &chat);
         return Ok((community, chat));
     }
     let community = ensure_community(topic).await?;
@@ -144,6 +211,8 @@ async fn resolved_transport(key: &str, topic: &str) -> AppResult<(String, String
     if let Ok(mut guard) = RESOLVED.lock() {
         *guard = Some((key.to_string(), community.clone(), chat.clone()));
     }
+    watch_chat(key, topic);
+    watch_chat(key, &chat);
     Ok((community, chat))
 }
 
@@ -306,6 +375,9 @@ pub async fn flush() -> AppResult<usize> {
 
 /// Pulls the channel history and merges new records into the local log.
 ///
+/// Both chats are asked for older messages first (the mailserver answer arrives
+/// later as a signal), then every page of the notes channel is read and merged.
+///
 /// # Errors
 /// `Backend` when the messenger is not running, `Io` when the log cannot be written.
 pub async fn pull(store: &Store) -> AppResult<SyncReport> {
@@ -313,6 +385,7 @@ pub async fn pull(store: &Store) -> AppResult<SyncReport> {
     let key = public_key().await?;
     let topic = topic_for(&key);
     let (community, chat) = resolved_transport(&key, &topic).await?;
+    fetch_history(&topic);
     fetch_history(&chat);
     let messages = chat_messages(&chat).await?;
     if crate::session::epoch() != epoch || !store.is_current() {
@@ -351,12 +424,13 @@ pub async fn pull(store: &Store) -> AppResult<SyncReport> {
 ///
 /// Read-only on purpose: [`ensure_community`] creates the chat and the community,
 /// and running it for every user who opens the chat list would create a Notes
-/// community for people who never installed the plugin. The pointer is read from
-/// the local history; before the first pull it may be absent, and so is the
-/// community then — nothing of it is in the list yet either.
+/// community for people who never used Notes. The pointer is read from the local
+/// history; before the first pull it may be absent, and so is the community then
+/// — nothing of it is in the list yet either.
 pub async fn transport() -> AppResult<Transport> {
     let key = public_key().await?;
     let topic = topic_for(&key);
+    watch_chat(&key, &topic);
     // No chat yet means no pointer; it is not an error for the caller.
     let community = match chat_messages(&topic).await {
         Ok(messages) => pointer_in(&messages),
@@ -365,9 +439,280 @@ pub async fn transport() -> AppResult<Transport> {
     Ok(Transport { topic, community })
 }
 
+// ---------- Core commands ----------
+
+/// A note as the editor submits it. An empty `id` creates a new note.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct NoteInput {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub color: String,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// Trims and de-duplicates the submitted tags (case-insensitive) and limits the
+/// colour to the palette the interface knows how to show.
+fn normalize_fields(color: &str, tags: &[String]) -> (String, Vec<String>) {
+    let mut clean: Vec<String> = Vec::new();
+    for raw in tags {
+        let tag = raw.trim();
+        if !tag.is_empty() && !clean.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+            clean.push(tag.to_string());
+        }
+    }
+    let color = color.trim();
+    let color = if crate::notes::is_color(color) {
+        color.to_string()
+    } else {
+        String::new()
+    };
+    (color, clean)
+}
+
+/// Appends the record for an editor submission to the local log.
+///
+/// Does not queue or send: the caller decides what to do with the returned
+/// record, which also keeps the logic testable without a messenger.
+fn save_note(store: &Store, input: NoteInput) -> AppResult<NoteRecord> {
+    let (color, tags) = normalize_fields(&input.color, &input.tags);
+    let requested = input.id.trim().to_string();
+    let edits_existing =
+        !requested.is_empty() && store.records()?.iter().any(|r| r.id == requested);
+    let id = if requested.is_empty() {
+        crate::notes::new_id()
+    } else {
+        requested
+    };
+    let record = NoteRecord {
+        v: crate::notes::FORMAT_VERSION,
+        op: if edits_existing {
+            crate::notes::OP_UPDATE
+        } else {
+            crate::notes::OP_ADD
+        }
+        .to_string(),
+        id,
+        title: input.title,
+        body: input.body,
+        lamport: store.next_lamport()?,
+        device: store.device_id()?,
+        ts: now_ms(),
+        tags,
+        color,
+    };
+    store.append(record)
+}
+
+/// Appends a tombstone for a note.
+fn delete_note(store: &Store, id: &str) -> AppResult<NoteRecord> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(AppError::config("notes: id is required"));
+    }
+    let record = NoteRecord {
+        v: crate::notes::FORMAT_VERSION,
+        op: crate::notes::OP_DELETE.to_string(),
+        id: id.to_string(),
+        title: String::new(),
+        body: String::new(),
+        lamport: store.next_lamport()?,
+        device: store.device_id()?,
+        ts: now_ms(),
+        tags: Vec::new(),
+        color: String::new(),
+    };
+    store.append(record)
+}
+
+/// Queues a record for the notes channel and starts a flush in the background.
+///
+/// # Remarks
+/// The outbox write is synchronous: the record must be durable before the
+/// command returns, or a crash right after `notes_put` would lose the delivery
+/// even though the interface saw success. The network part is spawned — sending
+/// inside the command would hold the interface on connectivity. A failed flush
+/// leaves the record queued; the next write, refresh or live signal retries it.
+fn queue_push(store: &Store, record: NoteRecord) {
+    if let Err(e) = store.queue(record) {
+        tracing::warn!(error = %e.message, "notes: outbox write failed");
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = flush().await {
+            tracing::warn!(error = %e.message, "notes: flush failed");
+        }
+    });
+}
+
+/// Tells the interface that the notes changed (a write or a pull merged records).
+fn emit_changed() {
+    if let Some(handle) = crate::app_handle() {
+        use tauri::Emitter;
+        if let Err(e) = handle.emit(EVENT_CHANGED, ()) {
+            tracing::warn!(error = %e, "notes: cannot emit the change event");
+        }
+    }
+}
+
+/// Chat ids a `messages.new` signal reports; empty for any other signal.
+fn signal_chat_ids(raw: &str) -> Vec<String> {
+    let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    if parsed.get("type").and_then(Value::as_str) != Some("messages.new") {
+        return Vec::new();
+    }
+    let Some(event) = parsed.get("event") else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    for field in ["messages", "removedMessages"] {
+        if let Some(list) = event.get(field).and_then(Value::as_array) {
+            for item in list {
+                if let Some(chat) = item.get("chatId").and_then(Value::as_str) {
+                    ids.push(chat.to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Whether a live refresh is already scheduled; a burst of signals costs one pull.
+static REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
+
+fn schedule_refresh() {
+    if REFRESH_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(LIVE_REFRESH_DELAY).await;
+        REFRESH_PENDING.store(false, Ordering::SeqCst);
+        let Ok(store) = Store::open() else {
+            return;
+        };
+        match pull(&store).await {
+            Ok(report) if report.added > 0 => emit_changed(),
+            Ok(_) => {}
+            Err(e) => tracing::debug!(error = %e.message, "notes: live refresh skipped"),
+        }
+    });
+}
+
+fn note_signal(raw: &str) {
+    if signal_chat_ids(raw).iter().any(|id| is_watched(id)) {
+        schedule_refresh();
+    }
+}
+
+/// Starts watching status-go signals for messages in the Notes chats.
+///
+/// Called once at application start. A `messages.new` signal for the personal
+/// chat or the notes channel schedules a pull shortly after it, so a record
+/// written on another device shows up without the user doing anything.
+pub fn start_watcher() {
+    let mut rx = crate::core::inprocess::subscribe();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(raw) => note_signal(&raw),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+/// The notes of the signed-in profile: every record merged by note id, newest
+/// first. Tombstones are included with `deleted: true`.
+///
+/// # Errors
+/// `Config` when no profile is signed in; `Io` when the log cannot be read.
+#[tauri::command]
+pub async fn notes_list() -> AppResult<Vec<Note>> {
+    Store::open()?.notes()
+}
+
+/// Creates or updates a note, queues the record and returns it.
+///
+/// # Errors
+/// `Config` when no profile is signed in; `Io` when the log or the outbox cannot
+/// be written.
+#[tauri::command]
+pub async fn notes_put(input: NoteInput) -> AppResult<NoteRecord> {
+    let store = Store::open()?;
+    let saved = save_note(&store, input)?;
+    queue_push(&store, saved.clone());
+    emit_changed();
+    Ok(saved)
+}
+
+/// Deletes a note by appending a tombstone; returns the tombstone record.
+///
+/// # Errors
+/// `Config` when the id is empty or no profile is signed in; `Io` when the log
+/// or the outbox cannot be written.
+#[tauri::command]
+pub async fn notes_remove(id: String) -> AppResult<NoteRecord> {
+    let store = Store::open()?;
+    let saved = delete_note(&store, &id)?;
+    queue_push(&store, saved.clone());
+    emit_changed();
+    Ok(saved)
+}
+
+/// Brings the notes up to date: sends the outbox, asks for history and pulls
+/// every page of both chats. Called by the section on open — there is no sync
+/// button.
+///
+/// # Errors
+/// `Config` when no profile is signed in; `Backend` when the messenger is not
+/// running; `Io` when a file cannot be written.
+///
+/// # Remarks
+/// A failed flush is logged rather than returned: the records stay queued, and
+/// the pull half is still worth attempting. The flush comes first so a note
+/// written while the network was down reaches the channel before this device
+/// reads it back from there.
+#[tauri::command]
+pub async fn notes_refresh() -> AppResult<SyncReport> {
+    let store = Store::open()?;
+    if let Err(e) = flush_store(&store).await {
+        tracing::warn!(error = %e.message, "notes: flush failed");
+    }
+    let report = pull(&store).await?;
+    if report.added > 0 {
+        emit_changed();
+    }
+    Ok(report)
+}
+
+/// The notes chats of the signed-in profile, for the chat list to hide.
+///
+/// # Errors
+/// `Backend` when the messenger is not running.
+#[tauri::command]
+pub async fn notes_transport_command() -> AppResult<Transport> {
+    transport().await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notes::{OP_ADD, OP_DELETE, OP_UPDATE};
 
     #[test]
     fn the_pointer_is_found_among_other_messages() {
@@ -427,6 +772,22 @@ mod tests {
         assert_eq!(records[0].id, "n1");
     }
 
+    #[test]
+    fn a_messages_new_signal_names_its_chats_and_other_signals_do_not() {
+        let raw = json!({
+            "type": "messages.new",
+            "event": {
+                "messages": [{"chatId": "0xchat1"}, {"chatId": "0xchat2"}],
+                "removedMessages": [{"chatId": "0xchat3", "messageId": "m1"}],
+            },
+        })
+        .to_string();
+        assert_eq!(signal_chat_ids(&raw), vec!["0xchat1", "0xchat2", "0xchat3"]);
+        let other = json!({"type": "node.login", "event": {"messages": [{"chatId": "x"}]}});
+        assert!(signal_chat_ids(&other.to_string()).is_empty());
+        assert!(signal_chat_ids("not json").is_empty());
+    }
+
     #[tokio::test]
     async fn an_empty_outbox_touches_nothing() {
         let dir = std::env::temp_dir().join(format!("stauri-notes-flush-{}", std::process::id()));
@@ -437,33 +798,64 @@ mod tests {
         assert_eq!(flush_store(&store).await.unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
-/// Delivers what the outbox holds, then pulls the history. Called when a
-/// Notes-capable plugin opens.
-///
-/// # Errors
-/// `Backend` when the messenger is not running; `Io` when a file cannot be written.
-///
-/// # Remarks
-/// A failed flush is logged rather than returned: the records stay queued, and
-/// the pull half is still worth attempting. The flush comes first so a note
-/// written while the network was down reaches the channel before this device
-/// reads it back from there.
-#[tauri::command]
-pub async fn notes_sync_command() -> AppResult<SyncReport> {
-    let store = Store::open()?;
-    if let Err(e) = flush_store(&store).await {
-        tracing::warn!(error = %e.message, "notes: flush failed");
+    #[test]
+    fn a_note_round_trips_through_the_core_commands_logic() {
+        let dir = std::env::temp_dir().join(format!("stauri-notes-core-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::at(&dir);
+
+        let added = save_note(
+            &store,
+            NoteInput {
+                title: "milk".into(),
+                body: "2 l".into(),
+                tags: vec![" Food ".into(), "food".into(), "".into()],
+                color: "green".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(added.op, OP_ADD);
+        assert_eq!(added.tags, vec!["Food"]);
+        assert_eq!(added.color, "green");
+
+        let listed = store.notes().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "milk");
+
+        let edited = save_note(
+            &store,
+            NoteInput {
+                id: added.id.clone(),
+                title: "milk".into(),
+                body: "1 l".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(edited.op, OP_UPDATE, "an existing id is an update");
+        assert_eq!(edited.lamport, added.lamport + 1);
+
+        let removed = delete_note(&store, &added.id).unwrap();
+        assert_eq!(removed.op, OP_DELETE);
+        let listed = store.notes().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].deleted);
+
+        // An unknown colour falls back to none; an empty id is refused for delete.
+        let bogus = save_note(
+            &store,
+            NoteInput {
+                title: "bogus".into(),
+                color: "chartreuse".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(bogus.color, "");
+        assert!(delete_note(&store, "  ").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    pull(&store).await
-}
-
-/// The notes chats of the signed-in profile, for the chat list to hide.
-///
-/// # Errors
-/// `Backend` when the messenger is not running.
-#[tauri::command]
-pub async fn notes_transport_command() -> AppResult<Transport> {
-    transport().await
 }

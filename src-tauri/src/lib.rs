@@ -180,6 +180,9 @@ pub fn run() {
                     tracing::warn!(error = %e, "cannot emit status signal");
                 }
             });
+            // Notes is a core module: its live updates follow the status-go
+            // signals from the first start, without the user opening anything.
+            notes_sync::start_watcher();
             Ok(())
         })
         .manage(core::rpc_proxy::RpcProxyState::default())
@@ -212,7 +215,10 @@ pub fn run() {
             wallet_provider::wallet_forget,
             dapps::dapp_check_updates,
             dapps::dapp_update,
-            notes_sync::notes_sync_command,
+            notes_sync::notes_list,
+            notes_sync::notes_put,
+            notes_sync::notes_remove,
+            notes_sync::notes_refresh,
             notes_sync::notes_transport_command,
             ens_queue::ens_requests,
             ens_queue::ens_request_status,

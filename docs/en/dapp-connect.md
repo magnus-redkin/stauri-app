@@ -47,18 +47,14 @@ new rights.
 | `http_get_json(url)` | `http:<host>` | no | only addresses on the listed hosts; the reply is text; cache and UA live in Stauri |
 | `log(msg)` | — | no | Stauri's log, tagged with the dApp |
 | `store.get/set/delete` | `storage` | no | its own KV, with a quota |
-| `message_targets()` | `messages` | no | contacts and community channels a note can go to |
+| `message_targets()` | `messages` | no | contacts and community channels a message can go to |
 | `message_send({chatId, communityId?, text})` | `messages` | no | send one message as the user; the picker in the plugin UI is the confirmation |
-| `note_export({suggestedName, text})` | `notes` | no (the system dialog is the consent) | the user picks the file in the system save dialog; the folder is remembered for next time |
 | `wallet.address` | `wallet` | no | its own subaccount address |
-| `notes_list()` | `notes` | no | the user's notes log |
-| `notes_put({id?, title, body, tags?, color?})` | `notes.write` | no | add or edit a note |
-| `notes_remove({id})` | `notes.write` | no | delete a note (tombstone) |
 | `ens_quote({name, years})` | `wallet:ens-register` | no | a `.eth` name's availability, rent and registry state |
 | `ens_register_request({name, years})` | `wallet:ens-register` | always (Stauri's dialog) | queue a purchase; returns its id |
 | `ens_request_status({id})` | `wallet:ens-register` | no | the state of a queued purchase |
 
-Implemented and exercised: `http_get_json` (Market), the notes functions and `message_targets`/`message_send` (Notes), and the ENS functions (§13); the rest arrives as needed. The plugin has no network of its own: `allowed_hosts` stays empty and every request goes through a host function, where the proxy, User-Agent, cache and limits live.
+Implemented and exercised: `http_get_json` (Market), `message_targets`/`message_send` (`messages`) and the ENS functions (§13); the rest arrives as needed. Plugins have no notes functions: Notes is a core module of Stauri (§12). The plugin has no network of its own: `allowed_hosts` stays empty and every request goes through a host function, where the proxy, User-Agent, cache and limits live.
 
 ## 5. The UI bundle
 
@@ -117,8 +113,8 @@ The spike confirmed it: Extism 1.41 runs on `aarch64-linux-android` — the host
 
 - The dApps section: a "dApp manifest URL" field, install, the installed list with versions, Open and Remove.
 - Install: manifest over HTTPS → SHA-256 check of the module and `ui.tar.gz` → extraction that refuses absolute paths and `..` → atomic write to `dapps/<id>/<version>/` with a `current` pointer.
-- Run: Extism, WASI off, `allowed_hosts` empty, the memory cap from the manifest (256 pages by default), fuel per call, and host functions the manifest asks for: `http_get_json` (limited to the hosts in the `http:<host>` permissions, 60-second cache) and the notes functions `notes_list`, `notes_put`, `notes_remove` (behind `notes` and `notes.write`).
-- Module language is the author's choice. Market is Rust; the Notes plugin in `magnus-redkin/stauri-dapp-notes` is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain.
+- Run: Extism, WASI off, `allowed_hosts` empty, the memory cap from the manifest (256 pages by default), fuel per call, and host functions the manifest asks for: `http_get_json` (limited to the hosts in the `http:<host>` permissions, 60-second cache), `message_targets`/`message_send` (`messages`) and the ENS functions (§13). Plugins no longer have notes functions (`notes_list`, `notes_put`, `notes_remove`, `note_export`) — Notes is a core module.
+- Module language is the author's choice. Market is Rust; the ENS plugin is Nim compiled to `wasm32` with a hand-written Extism ABI shim — the same contract, a different toolchain. The Notes plugin (`magnus-redkin/stauri-dapp-notes`) is retired: Notes is a core module of Stauri.
 - UI: served by a loopback server on a random port with a per-session token in the path, a network-less CSP; the bridge is `POST api/call` with `{function, input}`.
 - Address: a manifest URL, or a GitHub repository — `https://github.com/owner/repo`, its `releases/latest` page, or a link to a release asset. All of them resolve to `manifest.json` at the repository root, which the release pipeline updates, so the install link stays short and stable.
 - Updates: the address a plugin was installed from is recorded next to it. `dapp_check_updates` reads that address, compares versions and reports the new version and its permissions; `dapp_update` fetches the manifest again and checks it against what the user confirmed (version and the full permission list), then stages the new module, checks that it instantiates, switches `current` and deletes the previous version immediately. A manifest that changed between the check and the install is refused. Installing a dApp whose id is already taken from another source is refused.
@@ -161,13 +157,17 @@ network has its own directory; the old shared `<data>/notes` is not read.
 Transport: a personal public chat whose topic is `sha256(public key)`, one pointer
 message `notes-community:0x…` in it, and the records themselves in that community's
 `general` channel, which status-go encrypts and the store nodes keep for a late
-device. Delivery is at-least-once: `notes_put`/`notes_remove` write the record to
-the outbox before returning, and a flush sends whatever is queued, oldest first,
-forgetting each record only once the channel accepted it. A failed send is retried
-on the next write, pull or plugin open; the merge rule absorbs a repeat. Pull
-merges the channel history into the local log on the dApps section open. Both
-halves are proven by the `tests/integration/notes_*.sh` spikes; `src-tauri/src/notes_sync.rs`
-runs the same chain in the application.
+device. This is a core module (`src-tauri/src/notes_sync.rs`): `notes_put`/
+`notes_remove` write the record to the outbox before returning, and a flush sends
+whatever is queued, oldest first, forgetting each record only once the channel
+accepted it. A failed send is retried on the next write, refresh or live signal;
+the merge rule absorbs a repeat. There is no synchronisation procedure for the
+user: on opening the Notes section the module flushes the outbox, asks the
+mailserver for history and reads every page of the channel by cursor; a
+`messages.new` signal for the notes chats triggers an early pull. Commands —
+`notes_list`, `notes_put`, `notes_remove`, `notes_refresh`,
+`notes_transport_command`, event `notes-changed`; the interface reloads the list
+on it. Both halves are proven by the `tests/integration/notes_*.sh` spikes.
 
 ## 13. The ENS plugin: the wallet behind host functions
 

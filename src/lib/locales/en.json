@@ -602,5 +602,17 @@
   "The message disappears on your devices only. Others will still see it.": "The message disappears on your devices only. Others will still see it.",
   "Delete for everyone": "Delete for everyone",
   "Choose from list": "Choose from list",
-  "Name or address": "Name or address"
+  "Name or address": "Name or address",
+  "Notes": "Notes",
+  "New note": "New note",
+  "Search notes": "Search notes",
+  "Loading notes...": "Loading notes...",
+  "No notes yet": "No notes yet",
+  "Untitled": "Untitled",
+  "Delete this note?": "Delete this note?",
+  "Select a note or create a new one": "Select a note or create a new one",
+  "Write a note…": "Write a note…",
+  "Body": "Body",
+  "Tags, comma separated": "Tags, comma separated",
+  "No color": "No color"
 }

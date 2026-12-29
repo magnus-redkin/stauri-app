@@ -602,5 +602,17 @@
   "The message disappears on your devices only. Others will still see it.": "El mensaje desaparece solo en tus dispositivos; los demás lo seguirán viendo.",
   "Delete for everyone": "Eliminar para todos",
   "Choose from list": "Elegir de la lista",
-  "Name or address": "Nombre o dirección"
+  "Name or address": "Nombre o dirección",
+  "Notes": "Notas",
+  "New note": "Nueva nota",
+  "Search notes": "Buscar notas",
+  "Loading notes...": "Cargando notas...",
+  "No notes yet": "Aún no hay notas",
+  "Untitled": "Sin título",
+  "Delete this note?": "¿Eliminar esta nota?",
+  "Select a note or create a new one": "Selecciona una nota o crea una nueva",
+  "Write a note…": "Escribe una nota…",
+  "Body": "Cuerpo",
+  "Tags, comma separated": "Etiquetas separadas por comas",
+  "No color": "Sin color"
 }

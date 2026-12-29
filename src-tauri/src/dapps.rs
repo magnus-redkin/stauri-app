@@ -27,7 +27,6 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri_plugin_dialog::DialogExt;
 use tiny_http::{Header, Method, Response, Server};
 
 /// Largest manifest accepted from the network.
@@ -1223,7 +1222,6 @@ fn build_plugin_at(
         allowed,
         cache,
         permissions: permissions.to_vec(),
-        notes: crate::notes::Store::open().ok(),
     };
     PluginBuilder::new(wasm)
         .with_fuel_limit(FUEL_PER_CALL)
@@ -1234,27 +1232,6 @@ fn build_plugin_at(
             [ValType::I64],
             UserData::new(host_state.clone()),
             http_get_json,
-        )
-        .with_function(
-            "notes_list",
-            [ValType::I64],
-            [ValType::I64],
-            UserData::new(host_state.clone()),
-            notes_list,
-        )
-        .with_function(
-            "notes_put",
-            [ValType::I64],
-            [ValType::I64],
-            UserData::new(host_state.clone()),
-            notes_put,
-        )
-        .with_function(
-            "notes_remove",
-            [ValType::I64],
-            [ValType::I64],
-            UserData::new(host_state.clone()),
-            notes_remove,
         )
         .with_function(
             "message_targets",
@@ -1269,13 +1246,6 @@ fn build_plugin_at(
             [ValType::I64],
             UserData::new(host_state.clone()),
             message_send,
-        )
-        .with_function(
-            "note_export",
-            [ValType::I64],
-            [ValType::I64],
-            UserData::new(host_state.clone()),
-            note_export,
         )
         .with_function(
             "ens_quote",
@@ -1311,9 +1281,6 @@ struct HostState {
     cache: Arc<Mutex<HashMap<String, (Instant, String)>>>,
     /// Every permission from `stauri.permissions`, checked per host function.
     permissions: Vec<String>,
-    /// The notes log. It belongs to the user, not to a plugin: every dApp that holds
-    /// the permission sees the same notes.
-    notes: Option<crate::notes::Store>,
 }
 
 impl HostState {
@@ -1322,160 +1289,12 @@ impl HostState {
     }
 }
 
-/// Permission to read the notes log.
-const PERM_NOTES: &str = "notes";
 /// Permission to ask for an ENS purchase: the sandbox names the intent, the
 /// application confirms and signs.
 const PERM_ENS: &str = crate::ens_queue::PERMISSION;
-/// Permission to add, edit and delete notes.
-const PERM_NOTES_WRITE: &str = "notes.write";
 /// Permission to read the recipient lists and send one message. Send-only: no
 /// history is exposed to the plugin.
 const PERM_MESSAGES: &str = "messages";
-
-/// Runs a `notes.*` call on behalf of a plugin.
-///
-/// # Errors
-/// The reason as a string: a missing permission, a malformed payload or a log
-/// failure. The plugin sees it, and the application logs it.
-fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, String> {
-    let needed = if op == "list" {
-        PERM_NOTES
-    } else {
-        PERM_NOTES_WRITE
-    };
-    if !state.allows(needed) {
-        return Err(format!(
-            "notes: permission {needed} is not granted to this dApp"
-        ));
-    }
-    let store = state.notes.as_ref().ok_or("notes: store is unavailable")?;
-    if !store.is_current() {
-        return Err("notes: the store belongs to another profile; reopen the dApp".into());
-    }
-    match op {
-        "list" => {
-            let notes = store.notes().map_err(|e| e.message)?;
-            serde_json::to_string(&notes).map_err(|e| e.to_string())
-        }
-        "put" => {
-            #[derive(serde::Deserialize)]
-            struct Put {
-                #[serde(default)]
-                id: String,
-                #[serde(default)]
-                title: String,
-                #[serde(default)]
-                body: String,
-                #[serde(default)]
-                tags: Vec<String>,
-                #[serde(default)]
-                color: String,
-            }
-            let put: Put = serde_json::from_str(payload).map_err(|e| format!("notes.put: {e}"))?;
-            // The plugin is not trusted with the shape of the log: drop empty
-            // and duplicate tags, and accept only the palette the interface
-            // knows how to show.
-            let mut tags: Vec<String> = Vec::new();
-            for raw in put.tags {
-                let tag = raw.trim();
-                if !tag.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
-                    tags.push(tag.to_string());
-                }
-            }
-            let color = if crate::notes::is_color(put.color.trim()) {
-                put.color.trim().to_string()
-            } else {
-                String::new()
-            };
-            let edits_existing = !put.id.trim().is_empty()
-                && store
-                    .records()
-                    .map_err(|e| e.message)?
-                    .iter()
-                    .any(|r| r.id == put.id.trim());
-            let id = if put.id.trim().is_empty() {
-                crate::notes::new_id()
-            } else {
-                put.id.trim().to_string()
-            };
-            let record = crate::notes::NoteRecord {
-                v: crate::notes::FORMAT_VERSION,
-                op: if edits_existing {
-                    crate::notes::OP_UPDATE
-                } else {
-                    crate::notes::OP_ADD
-                }
-                .to_string(),
-                id,
-                title: put.title,
-                body: put.body,
-                lamport: store.next_lamport().map_err(|e| e.message)?,
-                device: store.device_id().map_err(|e| e.message)?,
-                ts: now_ms(),
-                tags,
-                color,
-            };
-            let saved = store.append(record).map_err(|e| e.message)?;
-            queue_push(store, saved.clone());
-            serde_json::to_string(&saved).map_err(|e| e.to_string())
-        }
-        "remove" => {
-            #[derive(serde::Deserialize)]
-            struct Remove {
-                id: String,
-            }
-            let remove: Remove =
-                serde_json::from_str(payload).map_err(|e| format!("notes.remove: {e}"))?;
-            if remove.id.trim().is_empty() {
-                return Err("notes.remove: id is required".into());
-            }
-            let record = crate::notes::NoteRecord {
-                v: crate::notes::FORMAT_VERSION,
-                op: crate::notes::OP_DELETE.to_string(),
-                id: remove.id.trim().to_string(),
-                title: String::new(),
-                body: String::new(),
-                lamport: store.next_lamport().map_err(|e| e.message)?,
-                device: store.device_id().map_err(|e| e.message)?,
-                ts: now_ms(),
-                tags: Vec::new(),
-                color: String::new(),
-            };
-            let saved = store.append(record).map_err(|e| e.message)?;
-            queue_push(store, saved.clone());
-            serde_json::to_string(&saved).map_err(|e| e.to_string())
-        }
-        other => Err(format!("notes: unknown op {other}")),
-    }
-}
-
-/// Queues a record for the notes channel and starts a flush in the background.
-///
-/// # Remarks
-/// The outbox write is synchronous: the record must be durable before the host
-/// call returns, or a crash right after `notes_put` would lose the delivery even
-/// though the plugin saw success. The network part is spawned — sending inside
-/// the host call would block the plugin on connectivity. A failed flush leaves
-/// the record queued; the next write, pull or plugin open retries it.
-fn queue_push(store: &crate::notes::Store, record: crate::notes::NoteRecord) {
-    if let Err(e) = store.queue(record) {
-        tracing::warn!(error = %e.message, "notes: outbox write failed");
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = crate::notes_sync::flush().await {
-            tracing::warn!(error = %e.message, "notes: flush failed");
-        }
-    });
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or_default()
-}
 
 host_fn!(http_get_json(user_data: HostState; url: String) -> String {
     let state = user_data.get()?;
@@ -1501,24 +1320,6 @@ host_fn!(http_get_json(user_data: HostState; url: String) -> String {
     let body = blocking_fetch(&url)?;
     cache.lock().unwrap().insert(url, (Instant::now(), body.clone()));
     Ok(body)
-});
-
-host_fn!(notes_list(user_data: HostState; input: String) -> String {
-    let state = user_data.get()?;
-    let snapshot = state.lock().unwrap().clone();
-    notes_dispatch(&snapshot, "list", &input).map_err(Error::msg)
-});
-
-host_fn!(notes_put(user_data: HostState; input: String) -> String {
-    let state = user_data.get()?;
-    let snapshot = state.lock().unwrap().clone();
-    notes_dispatch(&snapshot, "put", &input).map_err(Error::msg)
-});
-
-host_fn!(notes_remove(user_data: HostState; input: String) -> String {
-    let state = user_data.get()?;
-    let snapshot = state.lock().unwrap().clone();
-    notes_dispatch(&snapshot, "remove", &input).map_err(Error::msg)
 });
 
 /// Longest text a plugin may send in one message.
@@ -1680,68 +1481,6 @@ host_fn!(message_send(user_data: HostState; input: String) -> String {
     let state = user_data.get()?;
     let snapshot = state.lock().unwrap().clone();
     message_send_call(&snapshot, &input).map_err(Error::msg)
-});
-
-/// Longest text a plugin may write in one export.
-const MAX_EXPORT_CHARS: usize = 20_000_000;
-
-/// Asks the user where to save an export, writes it, and remembers the folder.
-///
-/// # Remarks
-/// The text is the plugin's composition of the user's own notes; the system
-/// dialog is the consent to write a file, and the next dialog opens in the same
-/// folder. Cancelling writes nothing and returns an empty path.
-fn note_export_call(state: &HostState, input: &str) -> Result<String, String> {
-    if !state.allows(PERM_NOTES) {
-        return Err(format!(
-            "notes: permission {PERM_NOTES} is not granted to this dApp"
-        ));
-    }
-    let parsed: Value = serde_json::from_str(input).map_err(|e| format!("note_export: {e}"))?;
-    let text = parsed.get("text").and_then(Value::as_str).unwrap_or("");
-    if text.is_empty() {
-        return Err("note_export: text is required".into());
-    }
-    if text.chars().count() > MAX_EXPORT_CHARS {
-        return Err("note_export: text is too long".into());
-    }
-    let name = parsed
-        .get("suggestedName")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("notes.md");
-    let app = crate::app_handle().ok_or("note_export: the application is not ready")?;
-    let store = state
-        .notes
-        .as_ref()
-        .ok_or("note_export: store is unavailable")?;
-    if !store.is_current() {
-        return Err("note_export: the store belongs to another profile".into());
-    }
-    let mut dialog = app.dialog().file().set_file_name(name);
-    if let Ok(Some(last)) = store.export_dir() {
-        dialog = dialog.set_directory(last);
-    }
-    let Some(chosen) = dialog.blocking_save_file() else {
-        return Ok(json!({ "path": "" }).to_string());
-    };
-    let path = chosen
-        .into_path()
-        .map_err(|e| format!("note_export: {e}"))?;
-    std::fs::write(&path, text).map_err(|e| format!("note_export: {}: {e}", path.display()))?;
-    if let Some(parent) = path.parent()
-        && let Err(e) = store.set_export_dir(parent)
-    {
-        tracing::warn!(error = %e.message, "notes: cannot remember the export folder");
-    }
-    Ok(json!({ "path": path.display().to_string() }).to_string())
-}
-
-host_fn!(note_export(user_data: HostState; input: String) -> String {
-    let state = user_data.get()?;
-    let snapshot = state.lock().unwrap().clone();
-    note_export_call(&snapshot, &input).map_err(Error::msg)
 });
 
 host_fn!(ens_quote(user_data: HostState; input: String) -> String {
@@ -2023,82 +1762,7 @@ mod tests {
             allowed: Vec::new(),
             cache: Arc::new(Mutex::new(HashMap::new())),
             permissions: permissions.iter().map(|p| p.to_string()).collect(),
-            notes: Some(crate::notes::Store::at(dir)),
         }
-    }
-
-    #[test]
-    fn notes_are_refused_without_the_permission() {
-        let dir = std::env::temp_dir().join(format!("stauri-notes-perm-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let state = host_state(&dir, &["http:example.com"]);
-        let err = notes_dispatch(&state, "list", "").unwrap_err();
-        assert!(err.contains("permission notes"), "{err}");
-        let err = notes_dispatch(&state, "put", r#"{"title":"t","body":"b"}"#).unwrap_err();
-        assert!(err.contains("permission notes.write"), "{err}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn notes_round_trip_through_the_host_functions() {
-        let dir = std::env::temp_dir().join(format!("stauri-notes-host-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let state = host_state(&dir, &["notes", "notes.write"]);
-
-        let added = notes_dispatch(
-            &state,
-            "put",
-            r#"{"title":"milk","body":"2 l","tags":[" Food ","food",""],"color":"green"}"#,
-        )
-        .unwrap();
-        let id = serde_json::from_str::<serde_json::Value>(&added).unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(!id.is_empty());
-
-        let listed: Vec<crate::notes::Note> =
-            serde_json::from_str(&notes_dispatch(&state, "list", "").unwrap()).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].title, "milk");
-        assert_eq!(listed[0].tags, vec!["Food"]);
-        assert_eq!(listed[0].color, "green");
-
-        let edited = notes_dispatch(
-            &state,
-            "put",
-            &format!(r#"{{"id":"{id}","title":"milk","body":"1 l"}}"#),
-        )
-        .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&edited).unwrap()["op"],
-            "update"
-        );
-
-        notes_dispatch(&state, "remove", &format!(r#"{{"id":"{id}"}}"#)).unwrap();
-        let listed: Vec<crate::notes::Note> =
-            serde_json::from_str(&notes_dispatch(&state, "list", "").unwrap()).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert!(listed[0].deleted);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn only_the_palette_is_accepted_for_a_note_colour() {
-        let dir = std::env::temp_dir().join(format!("stauri-notes-colour-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let state = host_state(&dir, &["notes", "notes.write"]);
-        let put = notes_dispatch(
-            &state,
-            "put",
-            r#"{"title":"bogus","body":"","color":"chartreuse"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&put).unwrap()["color"],
-            ""
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2146,19 +1810,6 @@ mod tests {
         assert!(err.contains("chatId is required"), "{err}");
         let err = message_send_call(&state, r#"{"chatId":"0x1","text":"  "}"#).unwrap_err();
         assert!(err.contains("text is required"), "{err}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn note_export_validates_its_input() {
-        let dir = std::env::temp_dir().join(format!("stauri-export-input-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let state = host_state(&dir, &["notes"]);
-        let err = note_export_call(&state, "{}").unwrap_err();
-        assert!(err.contains("text is required"), "{err}");
-        let no_permission = host_state(&dir, &[]);
-        let err = note_export_call(&no_permission, r#"{"text":"x"}"#).unwrap_err();
-        assert!(err.contains("permission notes"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

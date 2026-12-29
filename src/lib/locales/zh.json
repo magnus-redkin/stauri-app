@@ -602,5 +602,17 @@
   "The message disappears on your devices only. Others will still see it.": "该消息只会在你的设备上消失，其他人仍然能看到。",
   "Delete for everyone": "为所有人删除",
   "Choose from list": "从列表中选择",
-  "Name or address": "名称或地址"
+  "Name or address": "名称或地址",
+  "Notes": "笔记",
+  "New note": "新建笔记",
+  "Search notes": "搜索笔记",
+  "Loading notes...": "正在加载笔记...",
+  "No notes yet": "还没有笔记",
+  "Untitled": "无标题",
+  "Delete this note?": "删除这条笔记？",
+  "Select a note or create a new one": "选择一条笔记或新建一条",
+  "Write a note…": "写笔记…",
+  "Body": "正文",
+  "Tags, comma separated": "标签，用逗号分隔",
+  "No color": "无颜色"
 }

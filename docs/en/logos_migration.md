@@ -720,9 +720,14 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
 
 ### 7.6. Notes—a core module of Stauri
 
-- **Status:** a permanent core module alongside Messaging and Wallet; the
-  `stauri-dapp-notes` plugin and its host functions go away, and the Notes UI
-  becomes a native section of Stauri.
+- **Status (2026-12-29, done):** a permanent core module alongside Messaging
+  and Wallet. The `stauri-dapp-notes` plugin and its host functions (`notes_*`,
+  `note_export`) are gone; the Notes UI is a native Stauri section
+  (`NotesLeft`/`NotesMain`, a "Notes" item in the sidebar and mobile menu).
+  Commands `notes_list`, `notes_put`, `notes_remove`, `notes_refresh`,
+  `notes_transport_command`, event `notes-changed`. History is read page by page
+  by cursor; a `messages.new` signal for the notes chats triggers a pull. The
+  Logos transport is the next step.
 - **Requirement:** notes are read in their current state from any device
   (desktop and phone) without a synchronisation procedure. The local log is a
   cache; on opening the section, returning to the window and on a live event

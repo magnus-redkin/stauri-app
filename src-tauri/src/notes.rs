@@ -343,32 +343,6 @@ impl Store {
         self.write_outbox(&pending)
     }
 
-    /// Where the user last saved an export, if anywhere.
-    ///
-    /// # Errors
-    /// `Io` when the file exists but cannot be read.
-    pub fn export_dir(&self) -> AppResult<Option<PathBuf>> {
-        let path = self.dir.join("export-dir");
-        match std::fs::read_to_string(&path) {
-            Ok(text) if !text.trim().is_empty() => Ok(Some(PathBuf::from(text.trim()))),
-            Ok(_) => Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(AppError::io(format!("{}: {e}", path.display()))),
-        }
-    }
-
-    /// Remembers the folder of the last export, so the dialog opens there next
-    /// time.
-    ///
-    /// # Errors
-    /// `Io` when the file cannot be written.
-    pub fn set_export_dir(&self, dir: &Path) -> AppResult<()> {
-        let _guard = store_lock();
-        let path = self.dir.join("export-dir");
-        std::fs::write(&path, dir.display().to_string())
-            .map_err(|e| AppError::io(format!("{}: {e}", path.display())))
-    }
-
     /// Next logical clock: one past the greatest record in the log.
     ///
     /// # Errors
@@ -655,18 +629,6 @@ mod tests {
         store.queue(record.clone()).unwrap();
         let reopened = Store::at(&dir);
         assert_eq!(reopened.pending().unwrap(), vec![record]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_export_folder_is_remembered() {
-        let (store, dir) = temp_store("export-dir");
-        assert!(store.export_dir().unwrap().is_none());
-        store.set_export_dir(Path::new("/tmp/exports")).unwrap();
-        assert_eq!(
-            store.export_dir().unwrap(),
-            Some(PathBuf::from("/tmp/exports"))
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

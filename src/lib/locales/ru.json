@@ -602,5 +602,17 @@
   "The message disappears on your devices only. Others will still see it.": "Сообщение исчезнет только на ваших устройствах, остальные его увидят.",
   "Delete for everyone": "Удалить у всех",
   "Choose from list": "Выбрать из списка",
-  "Name or address": "Имя или адрес"
+  "Name or address": "Имя или адрес",
+  "Notes": "Заметки",
+  "New note": "Новая заметка",
+  "Search notes": "Поиск заметок",
+  "Loading notes...": "Загрузка заметок...",
+  "No notes yet": "Заметок пока нет",
+  "Untitled": "Без названия",
+  "Delete this note?": "Удалить эту заметку?",
+  "Select a note or create a new one": "Выберите заметку или создайте новую",
+  "Write a note…": "Напишите заметку…",
+  "Body": "Текст",
+  "Tags, comma separated": "Теги через запятую",
+  "No color": "Без цвета"
 }
