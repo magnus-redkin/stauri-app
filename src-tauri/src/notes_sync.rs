@@ -131,8 +131,7 @@ fn fetch_history(chat_id: &str) {
 /// `waitForResponse`), so doing it on every open held the plugin for seconds for
 /// an answer that cannot change while the profile stays signed in. The pair is
 /// remembered and reused; a failed resolution is not cached.
-static RESOLVED: std::sync::Mutex<Option<(String, String, String)>> =
-    std::sync::Mutex::new(None);
+static RESOLVED: std::sync::Mutex<Option<(String, String, String)>> = std::sync::Mutex::new(None);
 
 async fn resolved_transport(key: &str, topic: &str) -> AppResult<(String, String)> {
     if let Some((cached_key, community, chat)) = RESOLVED.lock().ok().and_then(|g| g.clone())
