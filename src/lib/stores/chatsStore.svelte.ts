@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { statusState } from './statusStore.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { debug, info, warn } from '$lib/utils/log';
@@ -42,6 +44,9 @@ import { formatError } from '$lib/utils/errors';
 import type { ChatItem } from '$lib/sections/chat/ChatLeft.svelte';
 import type { Community, CommunityChat } from '$lib/status/types';
 import { notesTransport, withoutNotesTransport } from '$lib/status/notesTransport';
+import { listChannels, type DomainChannel } from '$lib/chat/api';
+import { channelToChatItem } from '$lib/chat/view';
+import { logosInfo } from '$lib/logos/client';
 
 export const chatsState = $state({
   items: [] as ChatItem[],
@@ -96,10 +101,90 @@ export type JoinResult =
  * communities, where ten channels of one community push direct messages aside. The rows
  * themselves stay usable: messages are still read and a channel still opens from the catalog.
  */
+/** Last message previews of Logos channels, keyed by channel id. */
+const logosPreviews = new Map<string, { text: string; ts: number }>();
+
+/** Activity time (ms) of a Logos channel, from its last message preview. */
+function logosActivity(channelId: string): number {
+  return logosPreviews.get(channelId)?.ts ?? 0;
+}
+
+/** Preview text of a Logos channel. */
+function lastLogosPreview(channelId: string): string {
+  return logosPreviews.get(channelId)?.text ?? '';
+}
+
+/**
+ * Reads the newest message of a Logos channel once, to show a preview and the
+ * activity time in the list. A failure leaves the preview empty: the row is
+ * still listed.
+ */
+async function refreshLogosPreviews(channelId: string): Promise<void> {
+  try {
+    const res = await invoke<{ messages: Array<{ content: string; timestamp_ms: number }> }>(
+      'messaging_messages',
+      { channelId, limit: 1, cursor: '' }
+    );
+    const newest = res.messages?.[0];
+    if (newest) {
+      logosPreviews.set(channelId, { text: newest.content, ts: newest.timestamp_ms });
+    } else {
+      logosPreviews.delete(channelId);
+    }
+  } catch {
+    // The preview is cosmetic; the list stays without it.
+  }
+}
+
+/** Logos channels of the open client; empty when it is closed or still starting. */
+async function loadLogosChannels(): Promise<DomainChannel[]> {
+  try {
+    const all = await listChannels();
+    return all.filter((c) => c.backend === 'logos');
+  } catch (e) {
+    debug('[chats] logos channels unavailable:', e);
+    return [];
+  }
+}
+
+let chatChangedListening: Promise<void> | null = null;
+
+/**
+ * Listens for `chat-changed` from the Logos adapter once.
+ *
+ * The event carries the backend, the kind of change and the channel id. A
+ * received message raises the same signal the Status format uses, so the open
+ * feed reloads and the list refreshes without knowing which format it is.
+ */
+function watchChats(): void {
+  if (chatChangedListening) return;
+  chatChangedListening = listen<{ backend?: string; event?: string; channel_id?: string }>(
+    'chat-changed',
+    (ev) => {
+      if (ev.payload?.backend !== 'logos') return;
+      const change = ev.payload?.event ?? '';
+      const id = ev.payload?.channel_id ?? '';
+      if (change === 'received' && id) {
+        statusState.pendingChatIds.add(id);
+        statusState.lastMessageSignal++;
+      }
+      // The list (preview, roster, new conversation) is reread shortly after.
+      if (statusState.backendRunning) void loadChats(true);
+    }
+  )
+    .then(() => undefined)
+    .catch((e) => {
+      // Not in Tauri (unit tests) or the event plugin is unavailable.
+      chatChangedListening = null;
+      debug('[chats] chat-changed listener unavailable:', e);
+    });
+}
+
 function buildItems(
   previews: any[],
   contacts: any[],
-  communities: Community[]
+  communities: Community[],
+  logosChannels: DomainChannel[] = []
 ): ChatItem[] {
   // The preview marks a request with `contactRequestState === 1`, but it does not say who sent
   // it: our own outgoing request produces the same record (`active=false`, state 1). Only an
@@ -205,6 +290,17 @@ function buildItems(
     });
   }
 
+  // Logos channels (new format): groups and direct conversations of the embedded
+  // Logos client. The format is a property of the row, not a choice of the user.
+  const ownLogos = logosInfo()?.address;
+  for (const channel of logosChannels) {
+    if (!channel.active) continue;
+    const item = channelToChatItem(channel, ownLogos);
+    item.lastMessage = lastLogosPreview(channel.id);
+    item.sortTs = logosActivity(channel.id);
+    items.push(item);
+  }
+
   // One id — one row: a duplicate must not become a second item, or removing one row would drop
   // both.
   const seen = new SvelteSet<string>();
@@ -230,6 +326,7 @@ let pendingReload = false;
 
 export async function loadChats(force = false): Promise<void> {
   if (!statusState.backendRunning) return;
+  watchChats();
   if (chatsState.loaded && !force) return;
 
   if (inFlight) {
@@ -257,6 +354,8 @@ export async function loadChats(force = false): Promise<void> {
         }),
         notesTransport(statusState.publicKey),
       ]);
+      const logosChannels = await loadLogosChannels();
+      await Promise.all(logosChannels.map((c) => refreshLogosPreviews(c.id)));
       // The Notes log travels through a community channel and a public chat; they
       // are the notes themselves in transit, not conversations (see notesTransport).
       const { previews, communities } = withoutNotesTransport(allPreviews, allCommunities, transport);
@@ -278,7 +377,7 @@ export async function loadChats(force = false): Promise<void> {
       chatsState.contacts = contactsRes.result || [];
       chatsState.communities = communities;
       chatsState.previews = previews;
-      chatsState.items = buildItems(previews, chatsState.contacts, communities);
+      chatsState.items = buildItems(previews, chatsState.contacts, communities, logosChannels);
 
       info(`[chats] items after merge: ${chatsState.items.length}`);
 
@@ -430,8 +529,10 @@ export function setSelectedChat(chat: ChatItem | null) {
   if (chat) chatsState.rightPanel = 'chat';
   // Opening a chat means it is read: reset the unread counter on the backend. Otherwise the "1"
   // stays until the list reloads and comes back with it.
-  if (chat && chat.unreadCount && statusState.backendRunning) {
+  if (chat && chat.unreadCount && chat.backend !== 'logos' && statusState.backendRunning) {
     markChatRead(chat.id).catch(() => {});
+    chatsState.items = chatsState.items.map((c) => (c.id === chat.id ? { ...c, unreadCount: 0 } : c));
+  } else if (chat && chat.unreadCount) {
     chatsState.items = chatsState.items.map((c) => (c.id === chat.id ? { ...c, unreadCount: 0 } : c));
     // The previews are the source `buildItems` reads, and they keep the old count.
     // Without zeroing them the 10-second poll rebuilds the list from stale previews
@@ -849,6 +950,14 @@ export async function joinByInput(raw: string): Promise<JoinResult> {
  * the community entirely is a separate action (`leaveCommunityById`).
  */
 export async function removeChat(item: ChatItem): Promise<{ ok: boolean; error?: string }> {
+  // A Logos channel has no remove in the domain yet: the row leaves the list on
+  // this device until the next reload, and nothing is deleted on the network.
+  if (item.backend === 'logos') {
+    logosPreviews.delete(item.id);
+    chatsState.items = chatsState.items.filter((c) => c.id !== item.id);
+    if (chatsState.selected?.id === item.id) chatsState.selected = null;
+    return { ok: true };
+  }
   // Community channel: drop the mark and rebuild the list without calling the backend.
   // `deactivateChat` here would be irreversible, since `preserveHistory` does not keep history by
   // default.

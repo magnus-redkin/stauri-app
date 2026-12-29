@@ -53,6 +53,12 @@
     /** External source: whose item this is and where it came from. */
     source?: string;
     sourceUrl?: string;
+    /**
+     * Transport of the conversation: `status` (old format through status-go, the
+     * default) or `logos` (new format, the embedded Logos client). The user does
+     * not see the difference; the feed picks the adapter by this field.
+     */
+    backend?: 'status' | 'logos';
   };
 
   /** Chats by activity date, newest first. A copy, so the store is not mutated. */

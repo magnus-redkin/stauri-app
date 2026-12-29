@@ -12,6 +12,8 @@
     isReply,
   } from '$lib/status/messaging';
   import { statusState } from '$lib/stores/statusStore.svelte';
+import { listMessages, sendLogosMessage } from '$lib/chat/api';
+import { isLogosChat, messageToView } from '$lib/chat/view';
   import { scenarioLog, short } from '$lib/utils/scenario';
   import { channelInviteLink } from '$lib/status/invite';
   import { canRecord, canComment } from '$lib/status/channelRights';
@@ -83,6 +85,20 @@
     }
     return chat.id;
   });
+
+  /**
+   * Messages of a chat through the adapter of its format: status-go for a Status
+   * chat, the Messaging domain module (Logos client) for a Logos chat. The
+   * result is in the status-go shape the feed renders.
+   */
+  const feedBackend = $derived(chatsState.selected?.backend ?? 'status');
+  async function fetchMessages(id: string): Promise<{ messages: any[] }> {
+    if (feedBackend === 'logos') {
+      const page = await listMessages(id, 200, '');
+      return { messages: page.messages.map(messageToView) };
+    }
+    return await getChatMessages(id);
+  }
 
   /**
    * Applies a fresh fetch of the open chat without clearing the feed first.
@@ -691,7 +707,7 @@
     const id = feedChatId;
     if (!id) return;
     const reload = () => {
-      getChatMessages(id)
+      fetchMessages(id)
         .then((res) => {
           if (feedChatId !== id) return;
           const before = messages.length;
@@ -731,7 +747,7 @@
     }
     isLoading = true;
 
-    getChatMessages(id)
+    fetchMessages(id)
       .then((res) => {
         if (feedChatId !== id) return;
         setMessages(res.messages);
@@ -765,7 +781,7 @@
     untrack(() => {
       statusState.pendingChatIds.delete(id);
       scenarioLog('reply-sync', 'signal', { signal, chat: short(id) });
-      getChatMessages(id)
+      fetchMessages(id)
         .then((res) => {
           if (feedChatId !== id) return;
           const before = messages.length;
@@ -837,6 +853,26 @@
     const lastPost = posts[posts.length - 1];
     const responseTo = !canRecordHere && lastPost ? String(lastPost.id) : '';
     try {
+      if (isLogosChat(chat)) {
+        // Logos: the domain command sends through the embedded client and returns
+        // the message id; the feed shows an optimistic copy until the next reload.
+        const id = await sendLogosMessage(chat.id, text);
+        scenarioLog('reply-sync', 'sent', { chat: short(chat.id), logos: true });
+        messages = [
+          ...messages,
+          {
+            id,
+            chatId: chat.id,
+            text,
+            from: 'me',
+            timestamp: Math.floor(Date.now() / 1000),
+            outgoingStatus: 'sent',
+            contentType: 1,
+          },
+        ];
+        scrollToEnd();
+        return;
+      }
       const res = await sendChatMessage(
         chat.id,
  text,

@@ -75,8 +75,16 @@
         команды `logos_open/close/status`, `logos_send_message`,
         `logos_create_direct/group`, `logos_add_members`; клиент открывается
         после входа и закрывается при выходе/смене сети; в CI —
-        заглушка `liblogosdelivery.so`). Дальше — перевод UI бесед на модель
-        и создание/отправка Status в доменных командах.
+        заглушка `liblogosdelivery.so`).
+        Сделано (2026-12-29): перевод UI бесед на модель — `src/lib/chat/api.ts`
+        (граница `messaging_*`/`logos_*`) и `view.ts` (доменные `Channel`/
+        `Message` → строки `ChatItem` и форма ленты), `ChatItem.backend`,
+        Logos-каналы в списке `chatsStore` (превью и время последнего
+        сообщения), выбор/удаление из списка для Logos, событие `chat-changed`
+        → сигнал ленты и перезагрузка списка, `ChatMain` грузит и отправляет
+        через адаптер беседы (`logos_send_message`). Дальше — создание/отправка
+        и правки Status через доменные команды, создание Logos-каналов из UI,
+        приёмка с Basecamp.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,
