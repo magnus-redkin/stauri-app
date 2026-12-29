@@ -10,11 +10,14 @@
 //! Status community id travels in `community_id`). Roles, BLP labels and the
 //! special mode are not part of Messaging.
 
+pub mod logos;
+pub mod logos_store;
 pub mod status;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::error::AppResult;
+use crate::core::error::{AppError, AppResult};
+use logos::LogosInfo;
 
 /// Which transport a channel lives on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,19 +87,28 @@ pub struct MessagesPage {
     pub cursor: String,
 }
 
-/// Channels of the signed-in profile in both formats.
+/// Channels of the signed-in profile in both formats: Status first, then Logos
+/// when its client is open. The user does not choose the format; each channel
+/// carries its `backend`.
 ///
 /// # Errors
-/// `Backend` when the messenger is not running or refuses the request; `Config`
-/// when no profile is signed in.
+/// `Backend` when the Status messenger is not running or refuses the request;
+/// `Config` when no profile is signed in.
 #[tauri::command]
 pub async fn messaging_channels() -> AppResult<Vec<Channel>> {
-    status::list_channels().await
+    let mut channels = status::list_channels().await?;
+    let logos_channels = tokio::task::spawn_blocking(logos::list_channels_blocking)
+        .await
+        .map_err(|e| AppError::internal(format!("logos channels panicked: {e}")))??;
+    channels.extend(logos_channels);
+    Ok(channels)
 }
 
 /// Messages of one channel, newest first.
 ///
-/// `cursor` is empty for the first page; `limit` is clamped to 1..=200.
+/// `cursor` is empty for the first page; `limit` is clamped to 1..=200. A Logos
+/// channel is answered from the adapter's `app.db`; a Status channel through
+/// status-go.
 ///
 /// # Errors
 /// `Backend` when the messenger is not running or refuses the request.
@@ -107,7 +119,94 @@ pub async fn messaging_messages(
     cursor: Option<String>,
 ) -> AppResult<MessagesPage> {
     let limit = limit.unwrap_or(20).clamp(1, 200);
+    let id = channel_id.clone();
+    let is_logos = tokio::task::spawn_blocking(move || logos::owns_channel_blocking(&id))
+        .await
+        .map_err(|e| AppError::internal(format!("logos channel check panicked: {e}")))?;
+    if is_logos {
+        return tokio::task::spawn_blocking(move || {
+            logos::messages_blocking(&channel_id, limit as usize)
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("logos messages panicked: {e}")))?;
+    }
     status::messages(&channel_id, limit, &cursor.unwrap_or_default()).await
+}
+
+/// Opens the embedded Logos client of the signed-in profile.
+///
+/// The database key is derived from the profile password; the key never leaves
+/// this process and is never logged.
+///
+/// # Errors
+/// `Config` when no profile is signed in or the password is empty; `Io`/`Backend`
+/// when the profile directory, database or node cannot be opened.
+#[tauri::command]
+pub async fn logos_open(password: String) -> AppResult<LogosInfo> {
+    tokio::task::spawn_blocking(move || logos::open_blocking(password))
+        .await
+        .map_err(|e| AppError::internal(format!("logos open panicked: {e}")))?
+}
+
+/// Closes the embedded Logos client, if open.
+#[tauri::command]
+pub async fn logos_close() {
+    let _ = tokio::task::spawn_blocking(logos::close_blocking).await;
+}
+
+/// Info of the open Logos client: address, installation, preset; `null` when
+/// the client is closed.
+#[tauri::command]
+pub async fn logos_status() -> Option<LogosInfo> {
+    logos::status()
+}
+
+/// Sends a text message to a Logos channel; returns the message id.
+///
+/// # Errors
+/// `Config` for an empty or overlong text or a closed client; `Backend` when
+/// logos-chat refuses to send.
+#[tauri::command]
+pub async fn logos_send_message(channel_id: String, text: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || logos::send_message_blocking(channel_id, text))
+        .await
+        .map_err(|e| AppError::internal(format!("logos send panicked: {e}")))?
+}
+
+/// Creates a direct Logos conversation with `peer` (a Logos address).
+///
+/// # Errors
+/// `Config` for a closed client; `Backend` when logos-chat refuses the address
+/// or the creation.
+#[tauri::command]
+pub async fn logos_create_direct(peer: String) -> AppResult<Channel> {
+    tokio::task::spawn_blocking(move || logos::create_direct_blocking(peer))
+        .await
+        .map_err(|e| AppError::internal(format!("logos direct panicked: {e}")))?
+}
+
+/// Creates a Logos group (channel) with only this installation as a member.
+///
+/// # Errors
+/// `Config` for an empty name or a closed client; `Backend` when logos-chat
+/// refuses the creation.
+#[tauri::command]
+pub async fn logos_create_group(name: String, description: String) -> AppResult<Channel> {
+    tokio::task::spawn_blocking(move || logos::create_group_blocking(name, description))
+        .await
+        .map_err(|e| AppError::internal(format!("logos group panicked: {e}")))?
+}
+
+/// Adds members (Logos addresses) to a Logos group.
+///
+/// # Errors
+/// `Config` for an empty list or a closed client; `Backend` when logos-chat
+/// refuses the add.
+#[tauri::command]
+pub async fn logos_add_members(channel_id: String, members: Vec<String>) -> AppResult<()> {
+    tokio::task::spawn_blocking(move || logos::add_members_blocking(channel_id, members))
+        .await
+        .map_err(|e| AppError::internal(format!("logos add members panicked: {e}")))?
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ import {
 } from '$lib/status/api';
 import { ensureTestNetworkMode, getSettings } from '$lib/status/wallet';
 import { configureWalletRpc } from './rpcConfig';
+import { startLogos, closeLogos } from '$lib/logos/client';
 import { rememberProfileName } from './profileNames';
 import { isWsOpen, openWs, closeWs } from './ws';
 
@@ -140,6 +141,9 @@ interface SwitchNetworkReply {
  */
 export async function switchNetwork(network: string): Promise<void> {
   info(`[boot] switchNetwork(${network})`);
+  // The Logos client belongs to the old network's profile directory: close it
+  // before the switch ends the session.
+  await closeLogos();
   const reply = await invoke<SwitchNetworkReply>('switch_network', { network });
 
   statusState.backendDataDir = reply.dataDir;
@@ -346,6 +350,9 @@ export async function login(password: string, keyUid: string) {
   if ((modeChanged || wroteProviders) && (await restartNodeForProviders(password, keyUid))) return;
 
   await startMessengerGuarded();
+  // The Logos format comes up in the background: the node takes a few seconds
+  // and its failure leaves the Status format working.
+  void startLogos(password);
 }
 
 /**
@@ -418,6 +425,9 @@ export async function createAccount(password: string) {
   if ((modeChanged || wroteProviders) && (await restartNodeForProviders(password, keyUid))) return;
 
   await startMessengerGuarded();
+  // The Logos format comes up in the background: the node takes a few seconds
+  // and its failure leaves the Status format working.
+  void startLogos(password);
 }
 
 /**
@@ -688,6 +698,9 @@ async function finishSignIn(password: string): Promise<void> {
   if ((modeChanged || wroteProviders) && (await restartNodeForProviders(password, keyUid))) return;
 
   await startMessengerGuarded();
+  // The Logos format comes up in the background: the node takes a few seconds
+  // and its failure leaves the Status format working.
+  void startLogos(password);
 }
 
 /** Waits for the `node.login` signal. */
@@ -700,6 +713,7 @@ async function waitForLoginReady(timeoutMs: number): Promise<void> {
  * Closes the WebSocket and stops the backend.
  */
 export async function disconnect() {
+  await closeLogos();
   await closeWs();
   if (statusState.backendRunning) {
     try { await stopBackend(); } catch {

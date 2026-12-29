@@ -67,8 +67,16 @@
         delivered/from_self) и адаптер Status `chat/status.rs`: нормализация
         `wakuext_chats` и `wakuext_chatMessages` (сравнение ключей по X,
         outgoingStatus; вызовы backend с таймаутом), команды
-        `messaging_channels`/`messaging_messages`, unit-тесты. Дальше —
-        адаптер Logos и перевод UI бесед на модель.
+        `messaging_channels`/`messaging_messages`, unit-тесты.
+        Сделано (2026-12-29): адаптер Logos `chat/logos.rs` + `chat/logos_store.rs`
+        (встроенный `logos-chat` ревизии `25f062a` через `logos_chat::open`,
+        `DbKey` из пароля профиля Argon2id, `app.db` через `message-store`,
+        события в `chat-changed`, классы бесед, маппинг в `Channel`/`Message`,
+        команды `logos_open/close/status`, `logos_send_message`,
+        `logos_create_direct/group`, `logos_add_members`; клиент открывается
+        после входа и закрывается при выходе/смене сети; в CI —
+        заглушка `liblogosdelivery.so`). Дальше — перевод UI бесед на модель
+        и создание/отправка Status в доменных командах.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,

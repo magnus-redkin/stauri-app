@@ -104,6 +104,10 @@ jobs:
           mkdir -p binaries
           touch binaries/libstatus.so
           touch binaries/libsds.so
+          # logos-chat links liblogosdelivery; the tests never start the node,
+          # so an empty shared library is enough for the link step.
+          mkdir -p /tmp/logos-stub
+          cc -shared -fPIC -x c /dev/null -o /tmp/logos-stub/liblogosdelivery.so
 
       - name: Format check
         working-directory: src-tauri
@@ -115,4 +119,7 @@ jobs:
 
       - name: Tests
         working-directory: src-tauri
+        env:
+          LOGOS_DELIVERY_LIB_DIR: /tmp/logos-stub
+          LOGOS_DELIVERY_RELOCATABLE: "1"
         run: cargo test

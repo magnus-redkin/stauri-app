@@ -112,6 +112,32 @@ A full check is running the application: the log should contain the line
 `start_backend called`, then `InitializeApplication ok`. If the library is
 missing, `start_backend` returns `cannot load …/libstatus.so`.
 
+**Logos (new format).** The Messaging Logos adapter links `liblogosdelivery`
+(`logos-delivery`, pinned through the `logos-chat` crate in
+`src-tauri/Cargo.toml`). Besides `libstatus.so` and `libsds.so` a binary needs
+its directory in `LOGOS_DELIVERY_LIB_DIR`:
+
+```bash
+# e.g. the library built by stauri-logos-chat's env/ or any liblogosdelivery build
+export LOGOS_DELIVERY_LIB_DIR=/nix/store/...-liblogosdelivery-.../lib
+cargo build   # or cargo test
+```
+
+Without the variable `cargo check` and `cargo clippy` still pass (the crate
+prints a warning); a binary that starts a node fails at link. In CI the tests
+get an empty stub shared library: `cc -shared -fPIC -x c /dev/null -o
+/tmp/logos-stub/liblogosdelivery.so` with `LOGOS_DELIVERY_LIB_DIR=/tmp/logos-stub`
+and `LOGOS_DELIVERY_RELOCATABLE=1` (no absolute install name is stamped, no
+`patchelf` needed). `LOGOS_DELIVERY_RELOCATABLE=1` also helps on a build machine
+whose `patchelf` cannot stamp the library.
+
+The SQLCipher-backed `chat.db` (`chat-sqlite` → `rusqlite` with
+`bundled-sqlcipher-vendored-openssl`) compiles OpenSSL from source at the first
+build. Its `./Configure` needs a `perl` with `Time::Piece`: on ALT Linux the
+system perl lacks the module (`Can't locate Time/Piece.pm`), so put a complete
+perl first in `PATH` (for example the one from the Nix devshell of
+`stauri-logos-chat`: `PATH=/nix/store/…-perl-…/bin:$PATH cargo test`).
+
 ## 5. Running Stauri (desktop)
 
 ```bash
