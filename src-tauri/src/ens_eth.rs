@@ -42,6 +42,12 @@ pub const ZERO_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
 /// between networks, so a second deployment means a second set of constants.
 pub const CHAIN_MAINNET: u64 = 1;
 
+/// How long to wait for a transaction receipt before reporting it as not mined.
+const RECEIPT_TIMEOUT: Duration = Duration::from_secs(300);
+/// Receipt poll interval: fast at first, slower after the first attempts.
+const RECEIPT_POLL_FAST: Duration = Duration::from_secs(2);
+const RECEIPT_POLL_SLOW: Duration = Duration::from_secs(6);
+
 /// Where the local forwarder listens, once it has started.
 static PROXY: OnceLock<(u16, String)> = OnceLock::new();
 
@@ -391,6 +397,96 @@ pub fn rpc_call_sync(
         .get("result")
         .cloned()
         .ok_or_else(|| AppError::network(format!("{method}: пустой результат")))
+}
+
+/// What a transaction receipt says about the transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TxOutcome {
+    /// Mined and executed successfully.
+    Confirmed { block: u64 },
+    /// Mined, but the contract rejected the call.
+    Reverted { block: u64 },
+}
+
+/// Parses an `eth_getTransactionReceipt` result: `None` while the transaction
+/// is still pending.
+fn parse_receipt(value: &serde_json::Value) -> AppResult<Option<TxOutcome>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let block = value
+        .get("blockNumber")
+        .and_then(|b| b.as_str())
+        .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+        .unwrap_or(0);
+    match value.get("status").and_then(|s| s.as_str()) {
+        Some("0x1") => Ok(Some(TxOutcome::Confirmed { block })),
+        Some("0x0") => Ok(Some(TxOutcome::Reverted { block })),
+        Some(other) => Err(AppError::network(format!(
+            "receipt without a known status: {other}"
+        ))),
+        None => Err(AppError::network("receipt without a status")),
+    }
+}
+
+/// Reads one receipt through the application's RPC forwarder.
+///
+/// The forwarder is the chain path this module already uses for `eth_call`:
+/// `eth_getTransactionReceipt` is not reachable through status-go's `CallRPC`
+/// (see `swap.rs`), while the forwarder proxies it to the configured provider.
+async fn receipt_once(chain_id: u64, tx_hash: &str) -> AppResult<Option<TxOutcome>> {
+    let hash = tx_hash.to_string();
+    let value = tokio::task::spawn_blocking(move || {
+        rpc_call_sync(
+            chain_id,
+            "eth_getTransactionReceipt",
+            serde_json::json!([hash]),
+        )
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("receipt: {e}")))??;
+    parse_receipt(&value)
+}
+
+/// Waits until the transaction is mined and returns whether the contract
+/// accepted it.
+///
+/// A node that has not seen the transaction yet answers `null`; transient RPC
+/// errors are retried until the deadline. The transaction may never be mined
+/// (dropped from the mempool), so the wait is bounded and a timeout is an
+/// error, never a success.
+///
+/// # Errors
+/// `Backend` when the transaction is still not mined after `RECEIPT_TIMEOUT`;
+/// `Internal` when the blocking RPC task panics.
+pub async fn wait_for_receipt(chain_id: u64, tx_hash: &str) -> AppResult<TxOutcome> {
+    let deadline = tokio::time::Instant::now() + RECEIPT_TIMEOUT;
+    let mut attempt = 0u32;
+    let mut last_error: Option<String> = None;
+    loop {
+        match receipt_once(chain_id, tx_hash).await {
+            Ok(Some(outcome)) => return Ok(outcome),
+            // Still pending: the transaction is known, no error to report yet.
+            Ok(None) => {}
+            Err(e) => last_error = Some(e.message),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let detail = last_error
+                .map(|e| format!(" (last error: {e})"))
+                .unwrap_or_default();
+            return Err(AppError::backend(format!(
+                "transaction {tx_hash}: no receipt after {} s{detail}",
+                RECEIPT_TIMEOUT.as_secs()
+            )));
+        }
+        let delay = if attempt < 10 {
+            RECEIPT_POLL_FAST
+        } else {
+            RECEIPT_POLL_SLOW
+        };
+        tokio::time::sleep(delay).await;
+        attempt += 1;
+    }
 }
 
 /// One `eth_call` through the local forwarder, blocking.
@@ -835,12 +931,21 @@ pub async fn commit(chain_id: u64, purchase: &Purchase, password: &str) -> AppRe
 ///
 /// The price and availability are read again immediately before the
 /// transaction: the wait between the two steps is a minute at least, and the
-/// name may be taken meanwhile. Nothing is sent when the name is gone.
+/// name may be taken meanwhile. Nothing is sent when the name is gone, and
+/// nothing is sent for more than `max_rent` — the price the user approved.
+/// The commit state is kept until the transaction is confirmed: the caller
+/// clears it with [`clear_commit_state`] after a successful receipt, so a
+/// reverted or dropped `register` can still be retried with the same secret.
 ///
 /// # Errors
-/// `Config` when the name is taken; `Network` when the reads fail; `Backend`
-/// from the send.
-pub async fn register(chain_id: u64, purchase: &Purchase, password: &str) -> AppResult<String> {
+/// `Config` when the name is taken or the price is above `max_rent`; `Network`
+/// when the reads fail; `Backend` from the send.
+pub async fn register(
+    chain_id: u64,
+    purchase: &Purchase,
+    password: &str,
+    max_rent: u128,
+) -> AppResult<String> {
     let label = &purchase.registration.label;
     let available =
         decode_bool(&eth_call(chain_id, CONTROLLER, &calldata_available(label)).await?)?;
@@ -856,6 +961,11 @@ pub async fn register(chain_id: u64, purchase: &Purchase, password: &str) -> App
         .await?,
     )?;
     let rent = base + premium;
+    if rent > max_rent {
+        return Err(AppError::config(format!(
+            "цена выросла: {rent} wei вместо одобренных {max_rent} wei — register не отправлен"
+        )));
+    }
     let data = calldata_register(&purchase.registration)?;
     let hash = send_contract_call(
         chain_id,
@@ -866,13 +976,34 @@ pub async fn register(chain_id: u64, purchase: &Purchase, password: &str) -> App
         password,
     )
     .await?;
-    clear_state(chain_id, label);
     Ok(hash)
+}
+
+/// Forgets the saved commit secret after `register` was confirmed on chain.
+pub fn clear_commit_state(chain_id: u64, label: &str) {
+    clear_state(chain_id, label);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipts_tell_pending_success_revert_and_garbage_apart() {
+        assert_eq!(parse_receipt(&serde_json::Value::Null).unwrap(), None);
+        let ok = serde_json::json!({"status": "0x1", "blockNumber": "0x10"});
+        assert_eq!(
+            parse_receipt(&ok).unwrap(),
+            Some(TxOutcome::Confirmed { block: 16 })
+        );
+        let reverted = serde_json::json!({"status": "0x0", "blockNumber": "0x11"});
+        assert_eq!(
+            parse_receipt(&reverted).unwrap(),
+            Some(TxOutcome::Reverted { block: 17 })
+        );
+        assert!(parse_receipt(&serde_json::json!({"blockNumber": "0x1"})).is_err());
+        assert!(parse_receipt(&serde_json::json!({"status": "0x2"})).is_err());
+    }
 
     /// Reference values from `cast keccak "stauri"` and
     /// `cast sig "getAccountOwner(bytes32)"`: the encoding of the read the plugin

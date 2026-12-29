@@ -212,8 +212,15 @@ Two transactions from `ETHRegistrarController` v3 on mainnet:
    `<data>/ens/<chain>-<label>.json` (0600), so an interrupted purchase resumes
    without a second commit and a second wait.
 2. after `minCommitmentAge`, `register(...)` with the rent as value. Availability and
-   price are read again immediately before sending; a name taken meanwhile stops the
-   transaction before it costs gas.
+   price are read again immediately before sending; a name taken meanwhile and a price
+   above the one approved in the dialog stop the transaction before it costs gas.
+
+Both transactions are confirmed by a receipt (`eth_getTransactionReceipt` through the
+RPC forwarder, up to 300 s): `waiting` until commit is `Confirmed`, then the commitment
+age is read from the controller (`commitment_age`), not from the local clock; `done` is
+set only after register is `Confirmed`, while `Reverted` and a timeout become `failed`
+with the reason. The commit secret is removed after a confirmed register. For
+`.stateofus.eth` the profile row and the contact update also follow a confirmed receipt.
 
 The quote reports `controller_ok`: when BaseRegistrar does not authorize the controller,
 `register()` reverts inside the contract for every client. The dialog shows it as a

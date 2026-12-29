@@ -26,6 +26,10 @@ pub const CHAIN: u64 = ens_eth::CHAIN_MAINNET;
 /// The longest term the interface offers, in years.
 pub const MAX_YEARS: u32 = 10;
 
+/// Extra wait after `min_age` for the commitment (or its transaction) to be
+/// seen by the controller, on top of the controller's own age requirement.
+const COMMIT_WAIT_GRACE: Duration = Duration::from_secs(300);
+
 /// A name under the ENS controller (`name.eth`): bought with ETH, locked for
 /// the chosen term, paid up front.
 pub const DOMAIN_ETH: &str = "eth";
@@ -286,46 +290,64 @@ async fn run(id: String, name: String, years: u32, account: String, password: St
         Err(e) => return fail(&id, e.message),
     };
 
-    let ready_at = if purchase.committed {
-        let age = ens_eth::commitment_age(CHAIN, &purchase.commitment)
-            .await
-            .unwrap_or(0);
-        let wait = quote.min_age.saturating_sub(age);
-        update(&id, |r| {
-            r.state = "waiting".into();
-            r.ready_at = now() + wait + 1;
-        });
-        now() + wait + 1
-    } else {
-        match ens_eth::commit(CHAIN, &purchase, &password).await {
-            Ok(tx) => {
-                update(&id, |r| {
-                    r.tx = tx;
-                    r.state = "waiting".into();
-                    r.ready_at = now() + quote.min_age + 2;
-                });
-                now() + quote.min_age + 2
+    update(&id, |r| r.state = "waiting".into());
+    if !purchase.committed {
+        let tx = match ens_eth::commit(CHAIN, &purchase, &password).await {
+            Ok(tx) => tx,
+            Err(e) => return fail(&id, e.message),
+        };
+        update(&id, |r| r.tx = tx.clone());
+        match ens_eth::wait_for_receipt(CHAIN, &tx).await {
+            Ok(ens_eth::TxOutcome::Confirmed { .. }) => {}
+            Ok(ens_eth::TxOutcome::Reverted { .. }) => {
+                return fail(&id, "транзакция commit отклонена контрактом".into());
             }
             Err(e) => return fail(&id, e.message),
         }
-    };
+    }
 
-    // Short steps: the wait is the controller's, and a clock change must not
-    // stretch it.
+    // The window before `register` is the controller's: it counts the age of
+    // the commitment from the block the commit was mined in, so the age is read
+    // from the controller itself rather than from the local clock. A resumed
+    // purchase (commitment saved earlier) may still have its commit pending.
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(quote.min_age) + COMMIT_WAIT_GRACE;
     loop {
-        let left = ready_at.saturating_sub(now());
+        let age = ens_eth::commitment_age(CHAIN, &purchase.commitment)
+            .await
+            .unwrap_or(0);
+        let left = quote.min_age.saturating_sub(age);
+        update(&id, |r| r.ready_at = now() + left);
         if left == 0 {
             break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return fail(
+                &id,
+                format!(
+                    "коммит не подтверждён контроллером за {} с — register не отправлен",
+                    quote.min_age + COMMIT_WAIT_GRACE.as_secs()
+                ),
+            );
         }
         tokio::time::sleep(Duration::from_secs(left.min(5))).await;
     }
 
     update(&id, |r| r.state = "registering".into());
-    match ens_eth::register(CHAIN, &purchase, &password).await {
-        Ok(tx) => update(&id, |r| {
-            r.tx = tx;
-            r.state = "done".into();
-        }),
+    let max_rent = quote.rent.parse::<u128>().unwrap_or(u128::MAX);
+    let tx = match ens_eth::register(CHAIN, &purchase, &password, max_rent).await {
+        Ok(tx) => tx,
+        Err(e) => return fail(&id, e.message),
+    };
+    update(&id, |r| r.tx = tx.clone());
+    match ens_eth::wait_for_receipt(CHAIN, &tx).await {
+        Ok(ens_eth::TxOutcome::Confirmed { .. }) => {
+            ens_eth::clear_commit_state(CHAIN, &purchase.registration.label);
+            update(&id, |r| r.state = "done".into());
+        }
+        Ok(ens_eth::TxOutcome::Reverted { .. }) => {
+            fail(&id, "транзакция register отклонена контрактом".into());
+        }
         Err(e) => fail(&id, e.message),
     }
 }
@@ -358,10 +380,21 @@ async fn run_stateofus(id: String, name: String, account: String, password: Stri
     };
     update(&id, |r| r.tx = result.tx_hash.clone());
 
+    // The profile row and the contact update follow a confirmed transaction,
+    // not a sent one: a reverted registration must not leave the name in the
+    // profile as if it belonged to the account.
+    match ens_eth::wait_for_receipt(CHAIN, &result.tx_hash).await {
+        Ok(ens_eth::TxOutcome::Confirmed { .. }) => {}
+        Ok(ens_eth::TxOutcome::Reverted { .. }) => {
+            return fail(&id, "транзакция регистрации отклонена контрактом".into());
+        }
+        Err(e) => return fail(&id, e.message),
+    }
+
     // On chain is not the same as in the profile: `ens_getEnsUsernames` reads
     // its own table, and without this row the name is invisible to the app and
-    // to contacts. Both writes are best effort — the transaction is already
-    // sent, and repeating it over a bookkeeping failure would cost real money.
+    // to contacts. Both writes are best effort — the transaction is confirmed,
+    // and repeating it over a bookkeeping failure would cost real money.
     let backend = Backend::new();
     if let Err(e) = backend
         .call("ens_add", serde_json::json!([CHAIN, result.full_name]))
