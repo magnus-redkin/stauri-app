@@ -64,6 +64,7 @@ fn fit_window_to_monitor(window: &tauri::WebviewWindow) {
 mod appdirs;
 // The safety core: keys, envelopes, status-go FFI, pairing. See `core/mod.rs` for what
 // belongs there and what deliberately does not.
+mod chat;
 mod commands;
 mod config;
 mod core;
@@ -200,6 +201,8 @@ pub fn run() {
             commands::inprocess_initialize,
             commands::status_call,
             commands::status_rpc,
+            chat::messaging_channels,
+            chat::messaging_messages,
             commands::log_frontend,
             dapps::dapp_install,
             dapps::dapp_add,

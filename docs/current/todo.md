@@ -62,6 +62,13 @@
         адаптер Status поверх `status-go`, адаптер Logos на встроенном
         `logos-chat`), один список бесед, формат выбирает адаптер. Ролей,
         BLP и спец-режима в Messaging нет. `status-go` остаётся параллельно.
+        Сделано (2026-12-29): `src-tauri/src/chat/` — доменная модель
+        `Channel`/`Message` (backend, direct/group, live/history_only,
+        delivered/from_self) и адаптер Status `chat/status.rs`: нормализация
+        `wakuext_chats` и `wakuext_chatMessages` (сравнение ключей по X,
+        outgoingStatus; вызовы backend с таймаутом), команды
+        `messaging_channels`/`messaging_messages`, unit-тесты. Дальше —
+        адаптер Logos и перевод UI бесед на модель.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,
