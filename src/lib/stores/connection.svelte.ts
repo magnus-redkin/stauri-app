@@ -542,7 +542,9 @@ export async function restoreAccount(
   info(`[boot] restoreAccount: words=${words.length}`);
   if (!statusState.backendRunning) {
     error('[boot] restoreAccount: backend is not running, nothing sent');
-    return 'restored';
+    // Reporting success here let the caller walk the ordinary signed-in path with
+    // no backend behind it; the screen must show the problem instead.
+    throw new Error('the backend is not running');
   }
   if (words.length !== 12) throw new Error('A seed phrase has twelve words');
   if (!isWsOpen()) await openWs();
@@ -609,8 +611,9 @@ export async function restoreAccount(
  *
  * The caller asks for confirmation first — the deletion cannot be undone.
  *
- * @throws Error when the phrase does not identify a profile, or when its local copy
- *   cannot be removed.
+ * @throws Error when the backend is not running, the phrase does not identify a
+ *   profile, its local copy cannot be snapshotted or removed, or the restore fails
+ *   (the snapshot is put back in that case).
  */
 export async function resetLocalProfileAndRestore(
   mnemonic: string,
@@ -618,7 +621,7 @@ export async function resetLocalProfileAndRestore(
 ): Promise<RestoreOutcome> {
   if (!statusState.backendRunning) {
     error('[boot] resetLocalProfileAndRestore: backend is not running, nothing sent');
-    return 'restored';
+    throw new Error('the backend is not running');
   }
   const keyUid = await keyUidFromMnemonic(mnemonic);
   if (!keyUid) throw new Error('The seed phrase is not valid');
@@ -628,19 +631,46 @@ export async function resetLocalProfileAndRestore(
   // forgotten), and for a profile that is not here the call would ask status-go to delete
   // something that does not exist.
   const isLocal = statusState.accounts.some((a: any) => a?.['key-uid'] === keyUid);
-  if (isLocal) {
-    info('[boot] resetLocalProfileAndRestore: deleting the local copy');
-    // The keystore lives under the profile directory, one folder per profile; `DeleteMultiaccount`
-    // removes exactly that folder together with the databases and the wrapped key.
-    const keyStoreDir = `${statusState.backendDataDir}/keystore/${keyUid}`;
-    await deleteProfile(keyUid, keyStoreDir);
+  const previousAccounts = statusState.accounts;
+  let backup = '';
+  try {
+    if (isLocal) {
+      info('[boot] resetLocalProfileAndRestore: deleting the local copy');
+      // The keystore lives under the profile directory, one folder per profile;
+      // `DeleteMultiaccount` removes exactly that folder together with the databases and
+      // the wrapped key. That cannot be undone, so the folder is snapshotted first and
+      // put back if the restore below fails. No snapshot, no deletion.
+      const keyStoreDir = `${statusState.backendDataDir}/keystore/${keyUid}`;
+      backup = await invoke<string>('profile_backup', { keyUid });
+      await deleteProfile(keyUid, keyStoreDir);
 
-    // The account list still contains the deleted profile: without this the next
-    // `restoreAccount` would find it and try to log in again.
-    setAccounts(statusState.accounts.filter((a: any) => a?.['key-uid'] !== keyUid));
+      // The account list still contains the deleted profile: without this the next
+      // `restoreAccount` would find it and try to log in again.
+      setAccounts(statusState.accounts.filter((a: any) => a?.['key-uid'] !== keyUid));
+    }
+
+    return await restoreAccount(mnemonic, password);
+  } catch (e) {
+    if (backup) {
+      try {
+        await invoke('profile_restore_backup', { keyUid, backup });
+        setAccounts(previousAccounts);
+        warn('[boot] resetLocalProfileAndRestore: restore failed, the local copy is put back');
+      } catch (rollbackError) {
+        error(
+          '[boot] resetLocalProfileAndRestore: putting the local copy back failed:',
+          formatError(rollbackError)
+        );
+      }
+    }
+    throw e;
+  } finally {
+    if (backup) {
+      await invoke('profile_discard_backup', { backup }).catch((e) =>
+        warn('[boot] resetLocalProfileAndRestore: cannot remove the snapshot:', e)
+      );
+    }
   }
-
-  return restoreAccount(mnemonic, password);
 }
 
 /**

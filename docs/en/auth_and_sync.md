@@ -214,7 +214,13 @@ The app distinguishes two cases by the `keyUid` derived from the phrase:
   This is not a typo: the profile sits here under a different password, and it cannot be
   guessed. The screen offers to delete the local copy and restore from scratch
   (`resetLocalProfileAndRestore`). Message history and settings on this device are lost
-  in the process, and the warning is shown before the press.
+  in the process, and the warning is shown before the press. Before the deletion the
+  profile folder (`<data>/<network>/keystore/<keyUid>`) is copied to
+  `<data>/<network>/profile-backups/` by `profile_backup` / `profile_restore_backup` /
+  `profile_discard_backup`: if the restore after the deletion fails, the snapshot goes
+  back and so does the profile in the list; on success or a final error the snapshot is
+  removed. When the snapshot cannot be made, the deletion does not happen. With the
+  backend not running, restore and reset return an error instead of "success".
 
 A trap for anyone debugging this: `RestoreAccountAndLogin` answers `{"error":""}` on
 failure too. The real result arrives as the `node.login` signal. Taking the synchronous

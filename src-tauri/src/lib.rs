@@ -79,6 +79,7 @@ mod notes;
 mod notes_sync;
 mod opener;
 mod profile;
+mod profile_backup;
 mod providers;
 mod router;
 mod session;
@@ -226,6 +227,9 @@ pub fn run() {
             profile::store_avatar,
             profile::get_avatar,
             profile::change_password,
+            profile_backup::profile_backup,
+            profile_backup::profile_restore_backup,
+            profile_backup::profile_discard_backup,
             core::credentials::credential_save_pin,
             core::credentials::credential_open_pin,
             core::credentials::credential_has_pin,

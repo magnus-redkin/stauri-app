@@ -93,6 +93,11 @@ pub fn current() -> Option<Session> {
     state().current()
 }
 
+/// The active network, set by `start_backend` and `switch_network`.
+pub fn network() -> Option<String> {
+    state().network.clone()
+}
+
 /// Counter of session changes; see the module docs.
 pub fn epoch() -> u64 {
     state().epoch

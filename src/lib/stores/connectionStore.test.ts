@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   configureWalletRpc,
   login,
@@ -431,6 +431,14 @@ describe('restoreAccount', () => {
     expect(restoreAccountAndLogin).not.toHaveBeenCalled();
   });
 
+  it('сообщает об ошибке, если backend не запущен, а не об успехе', async () => {
+    statusState.backendRunning = false;
+
+    await expect(restoreAccount(PHRASE, 'Passw0rd!')).rejects.toThrow('backend is not running');
+    expect(restoreAccountAndLogin).not.toHaveBeenCalled();
+    expect(loginAccount).not.toHaveBeenCalled();
+  });
+
   it('считает запертым профиль с неразвёрнутым ключом', async () => {
     // The second shape of the same problem: the envelope cannot be unwrapped with this
     // password at all, which happens when the profile was created by another build.
@@ -508,15 +516,74 @@ describe('resetLocalProfileAndRestore', () => {
     (getRpcProxySecret as any).mockResolvedValue(PROXY_SECRET);
     (setRpcUpstreams as any).mockResolvedValue(undefined);
     (startMessenger as any).mockResolvedValue({});
+    // The reset snapshots the profile folder through Rust before deleting it.
+    (invoke as any).mockImplementation(async (cmd: string) => {
+      if (cmd === 'profile_backup') return '/data/mainnet/profile-backups/key-uid-1-1';
+      return undefined;
+    });
+  });
+
+  afterEach(() => {
+    (invoke as any).mockReset();
+    (invoke as any).mockRejectedValue(new Error('not running in Tauri'));
   });
 
   it('удаляет локальную копию и восстанавливает профиль', async () => {
     const outcome = await resetLocalProfileAndRestore(PHRASE, 'NewPass1!');
 
     expect(outcome).toBe('restored');
+    // Snapshot first, then delete: a failed restore must be able to put the copy back.
+    expect(invoke).toHaveBeenCalledWith('profile_backup', { keyUid: 'key-uid-1' });
+    const backupOrder = (invoke as any).mock.invocationCallOrder[0];
+    const deleteOrder = (deleteProfile as any).mock.invocationCallOrder[0];
+    const restoreOrder = (restoreAccountAndLogin as any).mock.invocationCallOrder[0];
+    expect(backupOrder).toBeLessThan(deleteOrder);
+    expect(deleteOrder).toBeLessThan(restoreOrder);
     // The keystore lives under the profile directory, one folder per profile.
     expect(deleteProfile).toHaveBeenCalledWith('key-uid-1', '/data/mainnet/keystore/key-uid-1');
     expect(restoreAccountAndLogin).toHaveBeenCalledWith('/data/mainnet', 'NewPass1!', PHRASE);
+    // The snapshot is removed once the outcome is known.
+    expect(invoke).toHaveBeenCalledWith('profile_discard_backup', {
+      backup: '/data/mainnet/profile-backups/key-uid-1-1',
+    });
+  });
+
+  it('не удаляет копию, если снимок не удался', async () => {
+    (invoke as any).mockImplementation(async (cmd: string) => {
+      if (cmd === 'profile_backup') throw new Error('disk full');
+      return undefined;
+    });
+
+    await expect(resetLocalProfileAndRestore(PHRASE, 'NewPass1!')).rejects.toThrow('disk full');
+    expect(deleteProfile).not.toHaveBeenCalled();
+    expect(restoreAccountAndLogin).not.toHaveBeenCalled();
+  });
+
+  it('возвращает копию и профиль в список, если восстановление не удалось', async () => {
+    (restoreAccountAndLogin as any).mockRejectedValue(new Error('restore failed'));
+
+    await expect(resetLocalProfileAndRestore(PHRASE, 'NewPass1!')).rejects.toThrow('restore failed');
+    expect(invoke).toHaveBeenCalledWith('profile_restore_backup', {
+      keyUid: 'key-uid-1',
+      backup: '/data/mainnet/profile-backups/key-uid-1-1',
+    });
+    expect(setAccounts).toHaveBeenLastCalledWith([
+      { 'key-uid': 'key-uid-1', name: 'Existing' },
+      { 'key-uid': 'key-uid-2', name: 'Other' },
+    ]);
+    expect(invoke).toHaveBeenCalledWith('profile_discard_backup', {
+      backup: '/data/mainnet/profile-backups/key-uid-1-1',
+    });
+  });
+
+  it('сообщает об ошибке, если backend не запущен', async () => {
+    statusState.backendRunning = false;
+
+    await expect(resetLocalProfileAndRestore(PHRASE, 'NewPass1!')).rejects.toThrow(
+      'backend is not running'
+    );
+    expect(deleteProfile).not.toHaveBeenCalled();
+    expect(restoreAccountAndLogin).not.toHaveBeenCalled();
   });
 
   it('убирает удалённый профиль из списка до восстановления', async () => {
