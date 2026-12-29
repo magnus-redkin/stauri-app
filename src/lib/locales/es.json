@@ -614,5 +614,18 @@
   "Write a note…": "Escribe una nota…",
   "Body": "Cuerpo",
   "Tags, comma separated": "Etiquetas separadas por comas",
-  "No color": "Sin color"
+  "No color": "Sin color",
+  "Format": "Formato",
+  "Logos: new format": "Logos: formato nuevo",
+  "Status: compatible with Status Desktop": "Status: compatible con Status Desktop",
+  "Logos client is not open: only the Status format is available": "El cliente Logos no está abierto: solo está disponible el formato Status",
+  "Description": "Descripción",
+  "Members (Logos addresses, optional)": "Miembros (direcciones Logos, opcional)",
+  "Group name and description cannot be changed later": "El nombre y la descripción del grupo no se pueden cambiar después",
+  "A Logos address is 64 hex characters": "Una dirección Logos tiene 64 caracteres hexadecimales",
+  "A Logos address (64 hex characters) starts a 1:1 chat in the new format.": "Una dirección Logos (64 caracteres hexadecimales) abre un chat 1:1 en el formato nuevo.",
+  "My Logos address": "Mi dirección Logos",
+  "Give this address to add you to a Logos chat or a group.": "Comparte esta dirección para que te añadan a un chat Logos o a un grupo.",
+  "Add members": "Añadir miembros",
+  "Members added": "Miembros añadidos"
 }

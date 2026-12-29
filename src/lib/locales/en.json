@@ -614,5 +614,18 @@
   "Write a note…": "Write a note…",
   "Body": "Body",
   "Tags, comma separated": "Tags, comma separated",
-  "No color": "No color"
+  "No color": "No color",
+  "Format": "Format",
+  "Logos: new format": "Logos: new format",
+  "Status: compatible with Status Desktop": "Status: compatible with Status Desktop",
+  "Logos client is not open: only the Status format is available": "Logos client is not open: only the Status format is available",
+  "Description": "Description",
+  "Members (Logos addresses, optional)": "Members (Logos addresses, optional)",
+  "Group name and description cannot be changed later": "Group name and description cannot be changed later",
+  "A Logos address is 64 hex characters": "A Logos address is 64 hex characters",
+  "A Logos address (64 hex characters) starts a 1:1 chat in the new format.": "A Logos address (64 hex characters) starts a 1:1 chat in the new format.",
+  "My Logos address": "My Logos address",
+  "Give this address to add you to a Logos chat or a group.": "Give this address to add you to a Logos chat or a group.",
+  "Add members": "Add members",
+  "Members added": "Members added"
 }

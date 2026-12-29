@@ -6,7 +6,6 @@ import { debug, info, warn } from '$lib/utils/log';
 import {
   getChats,
   getContacts,
-  sendContactRequest,
   acceptContactRequest as acceptContactRequestRpc,
   declineContactRequest as declineContactRequestRpc,
   markChatRead,
@@ -27,11 +26,7 @@ import {
   isCommunityChat,
   isDirectMessage,
 } from '$lib/status/messaging';
-import {
-  createChannel,
-  validateChannelInput,
-  type CreateChannelParams,
-} from '$lib/status/akk';
+import { validateChannelInput, type CreateChannelParams } from '$lib/status/akk';
 import { ensPublicKeyOf } from '$lib/status/wallet';
 import { getDisplayName, samePublicKey } from '$lib/utils/user';
 import { isIncomingRequest, isMutual } from '$lib/status/contactState';
@@ -44,8 +39,14 @@ import { formatError } from '$lib/utils/errors';
 import type { ChatItem } from '$lib/sections/chat/ChatLeft.svelte';
 import type { Community, CommunityChat } from '$lib/status/types';
 import { notesTransport, withoutNotesTransport } from '$lib/status/notesTransport';
-import { listChannels, type DomainChannel } from '$lib/chat/api';
-import { channelToChatItem } from '$lib/chat/view';
+import {
+  createDirect,
+  createGroup,
+  createStatusChannel,
+  listChannels,
+  type DomainChannel,
+} from '$lib/chat/api';
+import { channelToChatItem, shortAddress } from '$lib/chat/view';
 import { logosInfo } from '$lib/logos/client';
 
 export const chatsState = $state({
@@ -86,6 +87,7 @@ export type JoinResult =
   | { status: 'requested'; name: string }
   | { status: 'spectated'; name: string }
   | { status: 'contact'; name: string }
+  | { status: 'opened'; name: string }
   | { status: 'failed'; error: string };
 
 /**
@@ -401,22 +403,50 @@ export async function loadChats(force = false): Promise<void> {
   }
 }
 
+/** Format of a channel being created: the new Logos format or the old Status one. */
+export type ChannelFormat = 'logos' | 'status';
+
 /**
- * Creates an ACC channel and opens it.
+ * Creates a channel and opens it.
  *
- * A channel is a technical community with a single channel (see `status/akk.ts`); the user never
- * sees that and can post right away.
+ * New channels are Logos groups (`format: 'logos'`, the default when the Logos
+ * client is open): a name, a description and optional members. The Status path
+ * keeps the AKK scheme — a technical community with a single channel (see
+ * `status/akk.ts`); the user never sees that and can post right away.
  *
- * @param params - Channel name, description and kind.
+ * @param params - Name, description, kind, format and Logos members.
  * @returns `ok` on success, otherwise the reason in `error`.
  * @remarks
  * The channel is marked as opened immediately: `buildItems` hides community channels that carry no
  * such mark.
  */
 export async function createAndOpenChannel(
-  params: CreateChannelParams
+  params: CreateChannelParams & { format?: ChannelFormat; members?: string[] }
 ): Promise<{ ok: boolean; error?: string }> {
   if (!statusState.backendRunning) return { ok: false, error: 'Backend is not running' };
+
+  const format: ChannelFormat = params.format ?? (logosInfo() ? 'logos' : 'status');
+
+  if (format === 'logos') {
+    const name = params.name.trim();
+    if (!name) return { ok: false, error: 'Enter a channel name' };
+    const members = (params.members ?? []).map((m) => m.trim()).filter(Boolean);
+    const invalid = members.find((m) => !/^[0-9a-fA-F]{64}$/.test(m));
+    if (invalid) return { ok: false, error: 'A Logos address is 64 hex characters' };
+
+    try {
+      const created = await createGroup(name, params.description.trim(), members);
+      scenarioLog('create-auto', '1-start', { name, kind: 'logos', members: members.length });
+      await loadChats(true);
+      chatsState.selected =
+        chatsState.items.find((c) => c.id === created.id) ?? channelToChatItem(created, logosInfo()?.address);
+      return { ok: true };
+    } catch (e) {
+      scenarioLog('create-auto', 'error', { error: formatError(e) }, 'warn');
+      warn('[chats] create Logos channel failed:', e);
+      return { ok: false, error: formatError(e) };
+    }
+  }
 
   const invalid = validateChannelInput(params.name, params.description);
   if (invalid) return { ok: false, error: invalid };
@@ -425,17 +455,17 @@ export async function createAndOpenChannel(
   scenarioLog(scenario, '1-start', { name: params.name, kind: params.kind });
 
   try {
-    const created = await createChannel(params);
+    const created = await createStatusChannel(params.name, params.description, params.kind);
     scenarioLog(scenario, '2-created', {
-      communityId: short(created.communityId),
-      chatId: short(created.chatId),
+      communityId: short(created.community_id ?? ''),
+      chatId: short(created.id),
     });
     await loadChats(true);
-    const inList = chatsState.items.some((c) => c.id === created.chatId);
+    const inList = chatsState.items.some((c) => c.id === created.id);
     scenarioLog(scenario, '3-in-list', { inList, items: chatsState.items.length },
       inList ? 'info' : 'warn');
     chatsState.selected =
-      chatsState.items.find((c) => c.id === created.chatId) ?? null;
+      chatsState.items.find((c) => c.id === created.id) ?? null;
     return { ok: true };
   } catch (e) {
     scenarioLog(scenario, 'error', { error: formatError(e) }, 'warn');
@@ -586,7 +616,7 @@ export async function requestContactById(rawKey: string): Promise<JoinResult> {
 
   scenarioLog('reply-sync', 'contact-request-1-start', { contact: short(publicKey) });
   try {
-    await sendContactRequest(publicKey, '');
+    await createDirect(publicKey);
     scenarioLog('reply-sync', 'contact-request-2-sent', { contact: short(publicKey) });
     await loadChats(true);
     return { status: 'contact', name: short(publicKey) };
@@ -631,7 +661,7 @@ async function requestContactByEnsName(label: string): Promise<JoinResult> {
     const compressed = `0x${prefix}${x}`;
 
     scenarioLog('reply-sync', 'contact-request-1-start', { contact: short(compressed) });
-    await sendContactRequest(compressed, '');
+    await createDirect(compressed);
     scenarioLog('reply-sync', 'contact-request-2-sent', { contact: short(compressed) });
     await loadChats(true);
     return { status: 'contact', name };
@@ -851,6 +881,28 @@ export async function checkJoinEligibility(
 }
 
 /**
+ * Opens a 1:1 chat in the new format with a Logos address.
+ *
+ * @param peer - Logos address of the other side (64 hex digits).
+ * @returns `opened` with the short address, or `failed` with the reason.
+ */
+async function openLogosDirect(peer: string): Promise<JoinResult> {
+  scenarioLog('reply-sync', 'logos-direct-1-start', { peer: short(peer) });
+  try {
+    const channel = await createDirect(peer);
+    scenarioLog('reply-sync', 'logos-direct-2-created', { channel: short(channel.id) });
+    await loadChats(true);
+    chatsState.selected =
+      chatsState.items.find((c) => c.id === channel.id) ?? channelToChatItem(channel, logosInfo()?.address);
+    return { status: 'opened', name: shortAddress(peer) };
+  } catch (e) {
+    const error = formatError(e);
+    scenarioLog('reply-sync', 'logos-direct-error', { error }, 'warn');
+    return { status: 'failed', error };
+  }
+}
+
+/**
  * Connects to a community from the text typed into the "connect" field.
  *
  * A Status invite (`status.app/c/…#zQ3…`) or a `0x…` id opens the community; anything else is
@@ -916,6 +968,12 @@ export async function joinByInput(raw: string): Promise<JoinResult> {
   // An explicit hex community id.
   if (/^0x[0-9a-fA-F]{64,}$/.test(value)) {
     return await spectateCommunityById(value);
+  }
+
+  // A Logos address: the hex of a 32-byte Ed25519 key, 64 digits without a
+  // prefix. It opens a 1:1 chat in the new format; Status keys carry `0x` or `z`.
+  if (/^[0-9a-fA-F]{64}$/.test(value)) {
+    return await openLogosDirect(value);
   }
 
   // A `.stateofus.eth` name, with or without the domain. There is no catalogue

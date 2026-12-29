@@ -5,14 +5,13 @@
   import { untrack } from 'svelte';
   import {
     getChatMessages,
-    sendChatMessage,
     editMessage,
     deleteMessageForEveryone,
     deleteMessageForMe,
     isReply,
   } from '$lib/status/messaging';
   import { statusState } from '$lib/stores/statusStore.svelte';
-import { listMessages, sendLogosMessage } from '$lib/chat/api';
+import { addMembers, listMessages, sendMessage } from '$lib/chat/api';
 import { isLogosChat, messageToView } from '$lib/chat/view';
   import { scenarioLog, short } from '$lib/utils/scenario';
   import { channelInviteLink } from '$lib/status/invite';
@@ -291,6 +290,38 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
     }, 2500);
   }
 
+  /** Inline "Add members" form of a Logos group. */
+  let addMembersOpen = $state(false);
+  let addMembersText = $state('');
+  let addingMembers = $state(false);
+  let addMembersError = $state('');
+
+  /** Adds Logos addresses (one per line or comma-separated) to the open Logos group. */
+  async function submitAddMembers() {
+    const chat = chatsState.selected;
+    if (!chat || addingMembers) return;
+    const list = addMembersText.split(/[\s,;]+/).filter(Boolean);
+    if (!list.length) return;
+    if (list.some((m) => !/^[0-9a-fA-F]{64}$/.test(m))) {
+      addMembersError = i18n.t('A Logos address is 64 hex characters');
+      return;
+    }
+    addingMembers = true;
+    addMembersError = '';
+    try {
+      await addMembers(chat.id, list);
+      addMembersText = '';
+      addMembersOpen = false;
+      flash(i18n.t('Members added'));
+      scenarioLog('reply-sync', 'members-added', { chat: short(chat.id), count: list.length });
+    } catch (e) {
+      addMembersError = formatError(e);
+      error(`[chat] ${chat.id}: add members failed`, e);
+    } finally {
+      addingMembers = false;
+    }
+  }
+
   /** Message whose menu is open, and the point the menu stands at. */
   let menu = $state<{ msg: any; x: number; y: number } | null>(null);
   /**
@@ -458,7 +489,7 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
       author: isOwn(msg) ? undefined : authorNameOf(msg),
     });
     try {
-      await sendChatMessage(target.id, text, target.communityId || '', '');
+      await sendMessage(target.id, text, { communityId: target.communityId || '' });
       forwarding = null;
       flash(`${i18n.t('Forwarded to')} ${target.name}`);
       scenarioLog('message-menu', 'forwarded', { to: short(target.id) });
@@ -853,51 +884,34 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
     const lastPost = posts[posts.length - 1];
     const responseTo = !canRecordHere && lastPost ? String(lastPost.id) : '';
     try {
-      if (isLogosChat(chat)) {
-        // Logos: the domain command sends through the embedded client and returns
-        // the message id; the feed shows an optimistic copy until the next reload.
-        const id = await sendLogosMessage(chat.id, text);
-        scenarioLog('reply-sync', 'sent', { chat: short(chat.id), logos: true });
-        messages = [
-          ...messages,
-          {
-            id,
-            chatId: chat.id,
-            text,
-            from: 'me',
-            timestamp: Math.floor(Date.now() / 1000),
-            outgoingStatus: 'sent',
-            contentType: 1,
-          },
-        ];
-        scrollToEnd();
-        return;
-      }
-      const res = await sendChatMessage(
-        chat.id,
- text,
-        communityId,
-        responseTo
-      );
-      scenarioLog('reply-sync', 'sent', { chat: short(chat.id), comment: !!responseTo });
-      // The backend returns both the new message and its parent in
-      // `result.messages`. For a regular post just append an optimistic copy; a
-      // reply is picked up by the next history load.
-      const sent = (res?.result?.messages || []).find(
-        (m: any) => !isReply(m) && m.text === text
-      );
+      // The domain command picks the adapter of the chat: the embedded Logos
+      // client for a Logos channel, status-go otherwise; the sent message comes
+      // back in the domain shape.
+      const sent = await sendMessage(chat.id, text, {
+        communityId: isLogosChat(chat) ? '' : communityId,
+        responseTo,
+      });
+      scenarioLog('reply-sync', 'sent', {
+        chat: short(chat.id),
+        logos: isLogosChat(chat),
+        comment: !!responseTo,
+      });
+      const view = messageToView(sent);
       messages = [
         ...messages,
-        sent || {
-          // A temporary id: the feed is keyed by id, and two copies without one
-          // would collide. The poll replaces the copy with the saved record.
-          id: `${PENDING_ID_PREFIX}${Date.now()}`,
-          text,
-          from: statusState.publicKey || 'me',
-          timestamp: Date.now(),
-          outgoingStatus: 'sending',
-          ...(responseTo ? { responseTo } : {}),
-        },
+        // A temporary id when the messenger left it out of the answer: the feed
+        // is keyed by id, and two copies without one would collide. The poll
+        // replaces the copy with the saved record.
+        view.id
+          ? view
+          : {
+              id: `${PENDING_ID_PREFIX}${Date.now()}`,
+              text,
+              from: statusState.publicKey || 'me',
+              timestamp: Date.now(),
+              outgoingStatus: 'sending',
+              ...(responseTo ? { responseTo } : {}),
+            },
       ];
       // An own message always brings the feed to its end, even for a reader above.
       scrollToEnd();
@@ -974,6 +988,30 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
           {/if}
         </div>
       {/if}
+      {#if chatsState.selected.backend === 'logos' && chatsState.selected.type === 'channel'}
+        <div class="relative ml-auto">
+          <button
+            onclick={() => (menuOpen = !menuOpen)}
+            class="px-2 py-1 rounded hover:bg-secondary text-muted-foreground"
+            aria-label={i18n.t('Channel actions')}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+          >
+            ⋯
+          </button>
+          {#if menuOpen}
+            <div role="menu" class="absolute right-0 top-full mt-1 z-10 min-w-[12rem] rounded-md border border-border bg-card shadow-md py-1 text-sm">
+              <button
+                role="menuitem"
+                onclick={() => { menuOpen = false; addMembersOpen = !addMembersOpen; }}
+                class="w-full text-left px-3 py-2 hover:bg-secondary"
+              >
+                {i18n.t('Add members')}
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if menuNotice}
         <span class="text-xs text-muted-foreground">{menuNotice}</span>
       {/if}
@@ -1012,6 +1050,40 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
           </li>
         {/each}
       </ul>
+    {/if}
+
+    {#if addMembersOpen && chatsState.selected.backend === 'logos' && chatsState.selected.type === 'channel'}
+      <form
+        class="p-3 border-b border-border space-y-2 bg-secondary/40"
+        onsubmit={(e) => { e.preventDefault(); submitAddMembers(); }}
+      >
+        <textarea
+          bind:value={addMembersText}
+          rows="2"
+          placeholder={i18n.t('Members (Logos addresses, optional)')}
+          aria-label={i18n.t('Members (Logos addresses, optional)')}
+          class="w-full border border-input rounded-md px-3 py-2 text-sm bg-background font-mono"
+        ></textarea>
+        {#if addMembersError}
+          <p class="text-xs text-destructive">{addMembersError}</p>
+        {/if}
+        <div class="flex gap-2">
+          <button
+            type="submit"
+            disabled={addingMembers}
+            class="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs disabled:opacity-50"
+          >
+            {i18n.t('Add')}
+          </button>
+          <button
+            type="button"
+            onclick={() => { addMembersOpen = false; addMembersError = ''; }}
+            class="h-8 px-3 rounded-md border border-border text-xs"
+          >
+            {i18n.t('Cancel')}
+          </button>
+        </div>
+      </form>
     {/if}
 
     {#if chatsState.selected.isPendingRequest}

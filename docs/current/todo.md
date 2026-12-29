@@ -82,9 +82,24 @@
         Logos-каналы в списке `chatsStore` (превью и время последнего
         сообщения), выбор/удаление из списка для Logos, событие `chat-changed`
         → сигнал ленты и перезагрузка списка, `ChatMain` грузит и отправляет
-        через адаптер беседы (`logos_send_message`). Дальше — создание/отправка
-        и правки Status через доменные команды, создание Logos-каналов из UI,
-        приёмка с Basecamp.
+        через адаптер беседы.
+        Сделано (2026-12-29): доменные команды записи — `messaging_send`
+        (отправка/комментарий в канал любого формата, возвращает `Message`),
+        `messaging_create_direct` (формат по адресу: 64 hex без `0x` — Logos
+        direct, ключ Status — заявка контакту; ключ Status переводится в
+        multibase `zQ3…` в Rust), `messaging_create_group` (группа Logos с
+        именем, описанием и участниками), `messaging_create_status_channel`
+        (канал AKK: сообщество с одним `general`, вид `news/request/issues` и
+        префикс описания — в адаптере Status), `messaging_add_members` (только
+        Logos). Команды `logos_send_message`/`logos_create_direct/group`/
+        `logos_add_members` заменены доменными. UI: отправка и пересылка в
+        `ChatMain` идут через `messaging_send`, контакт-запросы и приглашение
+        по адресу Logos (вставка 64 hex) — через `messaging_create_direct`,
+        форма канала выбирает формат (Logos по умолчанию при открытом клиенте,
+        Status — для совместимости со Status Desktop), в панели «Мой адрес»
+        показан адрес Logos, в меню Logos-группы — «Добавить участников».
+        Дальше — приёмка с Basecamp (1:1, группа, участники), правки/удаление
+        сообщений Status через доменные команды, транспорт Notes в Logos.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,

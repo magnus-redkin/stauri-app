@@ -1,14 +1,16 @@
 //! The Status adapter of Messaging: status-go chats and messages normalised into
 //! the domain model of [`crate::chat`].
 //!
-//! Only reads here: the existing status-go calls of the chat UI keep doing their
-//! writes until the UI moves onto the model. Normalisation is pure functions so
-//! the mapping is covered by unit tests without a running backend.
+//! Reads (`wakuext_chats`, `wakuext_chatMessages`) and writes (`wakuext_sendChatMessage`,
+//! `wakuext_sendContactRequest`, `wakuext_createCommunity`) are normalised the same
+//! way. Pure helpers (key forms, request bodies, response parsing) are covered by
+//! unit tests without a running backend.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::chat::logos_store::now_ms;
 use crate::chat::{Channel, ChannelKind, ChatBackend, Message, MessagesPage};
 use crate::core::backend::Backend;
 use crate::core::error::{AppError, AppResult};
@@ -16,6 +18,19 @@ use crate::core::error::{AppError, AppResult};
 /// Timeout of one status-go RPC call made by the adapter. Without it a hung call
 /// would hold the channel list forever.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Message sent with a contact request; the same default text the chat UI used.
+const CONTACT_REQUEST_TEXT: &str = "Hi! Please add me as a contact.";
+
+/// Multicodec prefix of a secp256k1 public key in multibase base58btc (`zQ3…`),
+/// the form status-go expects in `wakuext_sendContactRequest` (mirrors
+/// `SECP256K1_PUB_PREFIX` in `src/lib/status/invite.ts`).
+const SECP256K1_PUB_PREFIX: [u8; 2] = [0xe7, 0x01];
+
+/// Limits status-go enforces on a community name and description, in UTF-8 bytes
+/// (see `CHANNEL_NAME_MAX`/`CHANNEL_DESCRIPTION_MAX` in `src/lib/status/akk.ts`).
+const CHANNEL_NAME_MAX: usize = 30;
+const CHANNEL_DESCRIPTION_MAX: usize = 140;
 
 async fn call(method: &str, params: Value) -> AppResult<Value> {
     Backend::new()
@@ -215,6 +230,291 @@ pub async fn messages(channel_id: &str, limit: u32, cursor: &str) -> AppResult<M
     })
 }
 
+// ===========================================================================
+// WRITES
+// ===========================================================================
+
+fn hex_bytes(value: &str) -> Option<Vec<u8>> {
+    let clean = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))?;
+    if clean.is_empty()
+        || !clean.len().is_multiple_of(2)
+        || !clean.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    (0..clean.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).ok())
+        .collect()
+}
+
+fn is_base58_multibase(value: &str) -> bool {
+    value.strip_prefix('z').is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|b| matches!(b, b'1'..=b'9' | b'A'..=b'H' | b'J'..=b'N' | b'P'..=b'Z' | b'a'..=b'k' | b'm'..=b'z'))
+    })
+}
+
+/// Converts a Status public key to the multibase base58btc form (`zQ3…`) that
+/// `wakuext_sendContactRequest` expects.
+///
+/// Accepts a key that is already multibase, a compressed key (`0x02`/`0x03` +
+/// 32 bytes) and an uncompressed one (`0x04` + 32 + 32 bytes; compressed here by
+/// the parity of Y). status-go decodes plain `0x`-hex as `f` + hex and refuses it
+/// with `unsupported public key type`.
+///
+/// # Errors
+/// `Config` when the value is not a public key in any of the forms above.
+pub fn key_to_multibase(key: &str) -> AppResult<String> {
+    let value = key.trim();
+    if is_base58_multibase(value) {
+        return Ok(value.to_string());
+    }
+    let bytes = hex_bytes(value)
+        .ok_or_else(|| AppError::config("unsupported Status key: expected a public key"))?;
+    let compressed: [u8; 33] = match bytes.len() {
+        33 if bytes[0] == 0x02 || bytes[0] == 0x03 => bytes.try_into().unwrap_or([0; 33]),
+        65 if bytes[0] == 0x04 => {
+            let mut out = [0u8; 33];
+            out[0] = if bytes[64] % 2 == 0 { 0x02 } else { 0x03 };
+            out[1..].copy_from_slice(&bytes[1..33]);
+            out
+        }
+        _ => {
+            return Err(AppError::config(
+                "unsupported Status key: expected a public key",
+            ));
+        }
+    };
+    let mut payload = Vec::with_capacity(35);
+    payload.extend_from_slice(&SECP256K1_PUB_PREFIX);
+    payload.extend_from_slice(&compressed);
+    Ok(format!("z{}", bs58::encode(payload).into_string()))
+}
+
+/// Creates a direct chat with a Status contact: sends a contact request and
+/// returns the chat when status-go has already listed it, otherwise a channel
+/// that is not live yet (the chat opens once the contact accepts).
+///
+/// # Errors
+/// `Config` for an empty or malformed key; `Backend` when the messenger is not
+/// running or refuses the request.
+pub async fn create_direct(peer: &str) -> AppResult<Channel> {
+    let peer = peer.trim();
+    if peer.is_empty() {
+        return Err(AppError::config("peer key is required"));
+    }
+    let id = key_to_multibase(peer)?;
+    call(
+        "wakuext_sendContactRequest",
+        json!([{ "id": id, "message": CONTACT_REQUEST_TEXT }]),
+    )
+    .await?;
+    let channels = list_channels().await.unwrap_or_default();
+    Ok(find_direct(&channels, peer).unwrap_or_else(|| Channel {
+        id: peer.to_string(),
+        backend: ChatBackend::Status,
+        kind: ChannelKind::Direct,
+        title: String::new(),
+        description: String::new(),
+        members: vec![peer.to_string()],
+        live: false,
+        history_only: false,
+        active: false,
+        muted: false,
+        unread_count: 0,
+        community_id: None,
+    }))
+}
+
+fn find_direct(channels: &[Channel], peer: &str) -> Option<Channel> {
+    channels
+        .iter()
+        .find(|c| {
+            c.backend == ChatBackend::Status
+                && c.kind == ChannelKind::Direct
+                && (c.id == peer || same_public_key(&c.id, peer))
+        })
+        .cloned()
+}
+
+/// Body of `wakuext_sendChatMessage` for a text message or a comment.
+fn send_message_params(
+    channel_id: &str,
+    text: &str,
+    community_id: &str,
+    response_to: &str,
+) -> Value {
+    json!([{
+        "id": "",
+        "chatId": channel_id,
+        "text": text,
+        "contentType": 1,
+        "communityId": community_id,
+        "responseTo": response_to,
+    }])
+}
+
+/// Picks the sent message out of a `wakuext_sendChatMessage` answer.
+///
+/// The answer carries the new message and, for a comment, its parent: the sent
+/// one is the message with the same text whose `responseTo` matches the request.
+fn sent_message(
+    res: &Value,
+    channel_id: &str,
+    text: &str,
+    response_to: &str,
+    own_key: &str,
+) -> Option<Message> {
+    let raw = res.get("messages").and_then(Value::as_array)?;
+    let matching = |m: &&Value| {
+        m.get("text").and_then(Value::as_str) == Some(text)
+            && m.get("responseTo").and_then(Value::as_str).unwrap_or("") == response_to
+    };
+    let sent = raw.iter().find(matching).or_else(|| {
+        raw.iter().find(|m| {
+            m.get("text").and_then(Value::as_str) == Some(text)
+                && m.get("responseTo")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .is_empty()
+        })
+    })?;
+    message_from_raw(sent, channel_id, own_key)
+}
+
+/// Sends a text message (or a comment with `response_to`) to a Status channel
+/// and returns the sent message as the domain model.
+///
+/// # Errors
+/// `Config` for an empty text; `Backend` when the messenger is not running or
+/// refuses the send.
+pub async fn send_message(
+    channel_id: &str,
+    text: &str,
+    community_id: &str,
+    response_to: &str,
+) -> AppResult<Message> {
+    if text.trim().is_empty() {
+        return Err(AppError::config("message text is required"));
+    }
+    let own_key = own_public_key().await;
+    let res = call(
+        "wakuext_sendChatMessage",
+        send_message_params(channel_id, text, community_id, response_to),
+    )
+    .await?;
+    Ok(
+        sent_message(&res, channel_id, text, response_to, &own_key).unwrap_or_else(|| Message {
+            id: String::new(),
+            channel_id: channel_id.to_string(),
+            sender: own_key,
+            content: text.to_string(),
+            timestamp_ms: now_ms().max(0) as u64,
+            delivered: false,
+            from_self: true,
+        }),
+    )
+}
+
+/// Channel kinds of the AKK scheme, with their description prefix and whether
+/// joining needs approval (`src/lib/status/channelKind.ts`).
+fn kind_settings(kind: &str) -> Option<(&'static str, bool)> {
+    match kind {
+        "news" => Some(("[news]", false)),
+        "request" => Some(("[request]", true)),
+        "issues" => Some(("[issues]", true)),
+        _ => None,
+    }
+}
+
+/// Body of `wakuext_createCommunity`: one community that holds the single
+/// `general` channel status-go creates with it.
+fn create_community_params(name: &str, description: &str, kind: &str) -> AppResult<Value> {
+    let (prefix, joins_by_request) = kind_settings(kind).ok_or_else(|| {
+        AppError::config("unknown channel kind: expected news, request or issues")
+    })?;
+    let name = name.trim();
+    let description = description.trim();
+    if name.is_empty() {
+        return Err(AppError::config("name is required"));
+    }
+    if name.len() > CHANNEL_NAME_MAX {
+        return Err(AppError::config(format!(
+            "Name is longer than {CHANNEL_NAME_MAX} bytes"
+        )));
+    }
+    if description.is_empty() {
+        return Err(AppError::config("description is required"));
+    }
+    if description.len() > CHANNEL_DESCRIPTION_MAX {
+        return Err(AppError::config(format!(
+            "Description is longer than {CHANNEL_DESCRIPTION_MAX} bytes"
+        )));
+    }
+    // `CommunityAccessValue`: 1 = auto accept, 3 = manual accept.
+    let membership = if joins_by_request { 3 } else { 1 };
+    Ok(json!([{
+        "name": name,
+        "description": format!("{prefix} {description}").trim(),
+        "color": "#4360DF",
+        "emoji": "",
+        "membership": membership,
+        "ensOnly": false,
+        "image": "",
+        "imageAx": 0,
+        "imageAy": 0,
+        "imageBx": 0,
+        "imageBy": 0,
+        "banner": { "imagePath": "", "x": 0, "y": 0, "width": 0, "height": 0 },
+    }]))
+}
+
+/// Creates a Status channel (the AKK scheme: a community holding a single
+/// `general` channel) and returns it as a domain channel.
+///
+/// # Errors
+/// `Config` for an empty or overlong name/description or an unknown kind;
+/// `Backend` when the messenger is not running or refuses the creation.
+pub async fn create_channel(name: &str, description: &str, kind: &str) -> AppResult<Channel> {
+    let params = create_community_params(name, description, kind)?;
+    let res = call("wakuext_createCommunity", params).await?;
+    let community_id = res
+        .get("communities")
+        .and_then(Value::as_array)
+        .and_then(|list| list.first())
+        .and_then(|c| c.get("id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::backend("createCommunity returned no community"))?;
+    let chat_id = res
+        .get("chats")
+        .and_then(Value::as_array)
+        .and_then(|list| list.first())
+        .and_then(|c| c.get("id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::backend("createCommunity returned no channel"))?;
+    Ok(Channel {
+        id: chat_id.to_string(),
+        backend: ChatBackend::Status,
+        kind: ChannelKind::Group,
+        title: name.trim().to_string(),
+        description: description.trim().to_string(),
+        members: Vec::new(),
+        live: true,
+        history_only: false,
+        active: true,
+        muted: false,
+        unread_count: 0,
+        community_id: Some(community_id.to_string()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +674,145 @@ mod tests {
         let echo = json!({"id": "m4", "from": "me", "text": "echo"});
         assert!(message_from_raw(&echo, "c1", "").unwrap().from_self);
         assert!(message_from_raw(&json!({"text": "no id"}), "c1", "").is_none());
+    }
+
+    #[test]
+    fn status_keys_become_multibase_like_status_go_expects() {
+        // The real sample from src/lib/status/invite.test.ts.
+        let hex = "0x03ddf4c625afcbf7fb9fe189e43b9158b70e8f01fe968e41ae49f258aa9b7d1400";
+        let expected = "zQ3shuaXi1bQ6iVowkgm6eUtt5PPToUUpifePDvereeupioks";
+        assert_eq!(key_to_multibase(hex).unwrap(), expected);
+        // Already multibase: passed through unchanged.
+        assert_eq!(key_to_multibase(expected).unwrap(), expected);
+        // The uncompressed form is compressed by the parity of Y: an even Y
+        // gives the 0x02 prefix of the same key as the compressed sample.
+        let even_y = format!("0x04{}{}", "aa".repeat(32), "cc".repeat(32));
+        let compressed_even = format!("0x02{}", "aa".repeat(32));
+        assert_eq!(
+            key_to_multibase(&even_y).unwrap(),
+            key_to_multibase(&compressed_even).unwrap()
+        );
+        let odd_y = format!("0x04{}{}ff", "aa".repeat(32), "bb".repeat(31));
+        let compressed_odd = format!("0x03{}", "aa".repeat(32));
+        assert_eq!(
+            key_to_multibase(&odd_y).unwrap(),
+            key_to_multibase(&compressed_odd).unwrap()
+        );
+        assert_ne!(
+            key_to_multibase(&even_y).unwrap(),
+            key_to_multibase(&odd_y).unwrap()
+        );
+        // Not a key at all.
+        assert!(key_to_multibase("").is_err());
+        assert!(key_to_multibase("z").is_err());
+        assert!(key_to_multibase("z0OIl").is_err());
+        assert!(key_to_multibase("0x1234").is_err());
+        assert!(key_to_multibase("0x04deadbeef").is_err());
+    }
+
+    #[test]
+    fn sending_picks_the_sent_message_from_the_answer() {
+        let own = own_compressed();
+        let answer = json!({
+            "messages": [
+                { "id": "parent", "chatId": "c1", "from": "other", "text": "post", "responseTo": "" },
+                { "id": "sent", "chatId": "c1", "from": own, "text": "comment", "responseTo": "parent", "outgoingStatus": "sent" },
+            ]
+        });
+        let message = sent_message(&answer, "c1", "comment", "parent", &own).unwrap();
+        assert_eq!(message.id, "sent");
+        assert_eq!(message.content, "comment");
+        assert!(message.from_self);
+        assert!(!message.delivered);
+
+        // A plain message: the same text without a parent is the sent one.
+        let plain = json!({
+            "messages": [
+                { "id": "sent", "chatId": "c1", "from": own, "text": "hello", "responseTo": "" },
+                { "id": "other", "chatId": "c1", "from": "other", "text": "hello", "responseTo": "x" },
+            ]
+        });
+        assert_eq!(
+            sent_message(&plain, "c1", "hello", "", &own).unwrap().id,
+            "sent"
+        );
+        // Nothing matches: no message (the caller falls back to a local echo).
+        assert!(sent_message(&json!({"messages": []}), "c1", "hello", "", &own).is_none());
+        assert!(sent_message(&json!({}), "c1", "hello", "", &own).is_none());
+
+        let params = send_message_params("c1", "hi", "0xcomm", "");
+        assert_eq!(params[0]["chatId"], "c1");
+        assert_eq!(params[0]["text"], "hi");
+        assert_eq!(params[0]["contentType"], 1);
+        assert_eq!(params[0]["communityId"], "0xcomm");
+        assert_eq!(params[0]["responseTo"], "");
+    }
+
+    #[test]
+    fn a_channel_request_carries_the_kind_prefix_and_membership() {
+        let news = create_community_params("News", "Daily updates", "news").unwrap();
+        assert_eq!(news[0]["name"], "News");
+        assert_eq!(news[0]["description"], "[news] Daily updates");
+        assert_eq!(news[0]["membership"], 1);
+
+        let request = create_community_params("Bugs", "Report bugs", "request").unwrap();
+        assert_eq!(request[0]["description"], "[request] Report bugs");
+        assert_eq!(request[0]["membership"], 3);
+
+        let issues = create_community_params("Issues", "Track issues", "issues").unwrap();
+        assert_eq!(issues[0]["description"], "[issues] Track issues");
+        assert_eq!(issues[0]["membership"], 3);
+
+        // Validation: empty fields, overlong byte lengths, unknown kind.
+        assert!(create_community_params("", "d", "news").is_err());
+        assert!(create_community_params("n", "", "news").is_err());
+        assert!(create_community_params("n", "d", "other").is_err());
+        assert!(create_community_params(&"a".repeat(31), "d", "news").is_err());
+        assert!(create_community_params("n", &"a".repeat(141), "news").is_err());
+        // Cyrillic is two bytes per character.
+        assert!(create_community_params(&"я".repeat(16), "d", "news").is_err());
+        assert!(create_community_params(&"я".repeat(15), "d", "news").is_ok());
+    }
+
+    #[test]
+    fn a_direct_chat_is_found_by_any_form_of_the_peer_key() {
+        let peer_uncompressed = own_uncompressed();
+        let peer_compressed = own_compressed();
+        let channels = vec![
+            Channel {
+                id: "0xother".into(),
+                backend: ChatBackend::Status,
+                kind: ChannelKind::Group,
+                title: "group".into(),
+                description: String::new(),
+                members: Vec::new(),
+                live: true,
+                history_only: false,
+                active: true,
+                muted: false,
+                unread_count: 0,
+                community_id: None,
+            },
+            Channel {
+                id: peer_uncompressed.clone(),
+                backend: ChatBackend::Status,
+                kind: ChannelKind::Direct,
+                title: "Peer".into(),
+                description: String::new(),
+                members: vec![peer_uncompressed.clone()],
+                live: true,
+                history_only: false,
+                active: true,
+                muted: false,
+                unread_count: 0,
+                community_id: None,
+            },
+        ];
+        let found = find_direct(&channels, &peer_compressed).unwrap();
+        assert_eq!(found.id, peer_uncompressed);
+        assert_eq!(found.title, "Peer");
+        assert!(find_direct(&channels, &other_key()).is_none());
+        // A group with the same id is not a direct chat.
+        assert!(find_direct(&channels, "0xother").is_none());
     }
 }

@@ -614,5 +614,18 @@
   "Write a note…": "Напишите заметку…",
   "Body": "Текст",
   "Tags, comma separated": "Теги через запятую",
-  "No color": "Без цвета"
+  "No color": "Без цвета",
+  "Format": "Формат",
+  "Logos: new format": "Logos: новый формат",
+  "Status: compatible with Status Desktop": "Status: совместим со Status Desktop",
+  "Logos client is not open: only the Status format is available": "Клиент Logos не открыт: доступен только формат Status",
+  "Description": "Описание",
+  "Members (Logos addresses, optional)": "Участники (адреса Logos, необязательно)",
+  "Group name and description cannot be changed later": "Название и описание группы потом изменить нельзя",
+  "A Logos address is 64 hex characters": "Адрес Logos — это 64 шестнадцатеричных символа",
+  "A Logos address (64 hex characters) starts a 1:1 chat in the new format.": "Адрес Logos (64 шестнадцатеричных символа) открывает чат 1:1 в новом формате.",
+  "My Logos address": "Мой адрес Logos",
+  "Give this address to add you to a Logos chat or a group.": "Передайте этот адрес, чтобы добавить вас в чат Logos или группу.",
+  "Add members": "Добавить участников",
+  "Members added": "Участники добавлены"
 }

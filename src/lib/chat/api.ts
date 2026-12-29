@@ -60,22 +60,51 @@ export async function listMessages(
   return await invoke<MessagesPage>('messaging_messages', { channelId, limit, cursor });
 }
 
-/** Sends a text message to a Logos channel; returns the message id. */
-export async function sendLogosMessage(channelId: string, text: string): Promise<string> {
-  return await invoke<string>('logos_send_message', { channelId, text });
+/**
+ * Sends a text message to a channel of either format and returns the sent
+ * message. `communityId` and `responseTo` are the Status comment fields; a
+ * Logos channel takes only the text.
+ */
+export async function sendMessage(
+  channelId: string,
+  text: string,
+  options: { communityId?: string; responseTo?: string } = {}
+): Promise<DomainMessage> {
+  return await invoke<DomainMessage>('messaging_send', {
+    channelId,
+    text,
+    communityId: options.communityId || null,
+    responseTo: options.responseTo || null,
+  });
 }
 
-/** Creates a direct Logos conversation and returns it. */
-export async function createLogosDirect(peer: string): Promise<DomainChannel> {
-  return await invoke<DomainChannel>('logos_create_direct', { peer });
+/**
+ * Creates a direct chat with `peer`. The format follows the address: 64 hex
+ * digits open a Logos direct conversation; a Status key sends a contact request.
+ */
+export async function createDirect(peer: string): Promise<DomainChannel> {
+  return await invoke<DomainChannel>('messaging_create_direct', { peer });
 }
 
-/** Creates a Logos group (a channel) and returns it. */
-export async function createLogosGroup(name: string, description: string): Promise<DomainChannel> {
-  return await invoke<DomainChannel>('logos_create_group', { name, description });
+/** Creates a Logos group (a channel), adding `members` (Logos addresses) when given. */
+export async function createGroup(
+  name: string,
+  description: string,
+  members: string[] = []
+): Promise<DomainChannel> {
+  return await invoke<DomainChannel>('messaging_create_group', { name, description, members });
+}
+
+/** Creates a Status channel (the AKK scheme: a community holding one channel). */
+export async function createStatusChannel(
+  name: string,
+  description: string,
+  kind: 'news' | 'request' | 'issues'
+): Promise<DomainChannel> {
+  return await invoke<DomainChannel>('messaging_create_status_channel', { name, description, kind });
 }
 
 /** Adds members (Logos addresses) to a Logos group. */
-export async function addLogosMembers(channelId: string, members: string[]): Promise<void> {
-  await invoke('logos_add_members', { channelId, members });
+export async function addMembers(channelId: string, members: string[]): Promise<void> {
+  await invoke('messaging_add_members', { channelId, members });
 }

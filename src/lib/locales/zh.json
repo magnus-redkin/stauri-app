@@ -614,5 +614,18 @@
   "Write a note…": "写笔记…",
   "Body": "正文",
   "Tags, comma separated": "标签，用逗号分隔",
-  "No color": "无颜色"
+  "No color": "无颜色",
+  "Format": "格式",
+  "Logos: new format": "Logos：新格式",
+  "Status: compatible with Status Desktop": "Status：兼容 Status Desktop",
+  "Logos client is not open: only the Status format is available": "Logos 客户端未打开：仅可使用 Status 格式",
+  "Description": "描述",
+  "Members (Logos addresses, optional)": "成员（Logos 地址，可选）",
+  "Group name and description cannot be changed later": "群组名称和描述之后无法更改",
+  "A Logos address is 64 hex characters": "Logos 地址为 64 个十六进制字符",
+  "A Logos address (64 hex characters) starts a 1:1 chat in the new format.": "Logos 地址（64 个十六进制字符）可开启新格式的一对一聊天。",
+  "My Logos address": "我的 Logos 地址",
+  "Give this address to add you to a Logos chat or a group.": "提供此地址即可将你加入 Logos 聊天或群组。",
+  "Add members": "添加成员",
+  "Members added": "已添加成员"
 }

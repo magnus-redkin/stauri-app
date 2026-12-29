@@ -21,8 +21,9 @@
     } else if (result.status === 'requested') {
       message = { kind: 'pending', text: i18n.t('Request sent') + ': ' + result.name };
       value = '';
-    } else if (result.status === 'spectated') {
-      // The channel opens by itself: go to the conversation.
+    } else if (result.status === 'spectated' || result.status === 'opened') {
+      // The channel opens by itself (a spectator channel or a Logos 1:1):
+      // go to the conversation.
       value = '';
       setRightPanel('chat');
     } else if (result.status === 'contact') {
@@ -40,6 +41,9 @@
   <h2 class="text-lg font-semibold text-foreground">{i18n.t('Join by invite')}</h2>
   <p class="text-xs text-muted-foreground text-center max-w-md">
     {i18n.t('Paste an invite link: a channel (status.app/cc/…), a contact (status.app/u/…), a contact code (zQ3…) or a name (name.stateofus.eth).')}
+  </p>
+  <p class="text-xs text-muted-foreground text-center max-w-md">
+    {i18n.t('A Logos address (64 hex characters) starts a 1:1 chat in the new format.')}
   </p>
 
   <div class="w-full max-w-xl flex flex-col gap-2">

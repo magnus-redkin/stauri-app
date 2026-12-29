@@ -9,6 +9,7 @@ import {
   joinByInput,
   spectateCommunityById,
   requestJoinCommunity,
+  createAndOpenChannel,
 } from './chatsStore.svelte';
 import {
   getChats,
@@ -19,13 +20,13 @@ import {
   generateJoiningRequestsForSigning,
   signJoinRequestData,
   requestToJoinCommunity,
-  sendContactRequest,
   normalizeChatId,
   normalizeHex,
   channelIdFromInvite,
   communityIdFromInvite,
 } from '$lib/status/messaging';
 import { ensPublicKeyOf } from '$lib/status/wallet';
+import { createDirect, createGroup, createStatusChannel } from '$lib/chat/api';
 
 // Mocks the messaging API. `communityChannels` and the predicates stay real: they are pure logic,
 // and mocking them would only test the mock.
@@ -42,6 +43,20 @@ vi.mock('$lib/status/messaging', async (importOriginal) => {
     signJoinRequestData: vi.fn(),
     requestToJoinCommunity: vi.fn(),
     sendContactRequest: vi.fn(),
+  };
+});
+
+// The domain boundary: contact requests and channel creation go through it.
+vi.mock('$lib/chat/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/chat/api')>();
+  return {
+    ...actual,
+    listChannels: vi.fn().mockResolvedValue([]),
+    createDirect: vi.fn(),
+    createGroup: vi.fn(),
+    createStatusChannel: vi.fn(),
+    sendMessage: vi.fn(),
+    addMembers: vi.fn(),
   };
 });
 
@@ -646,7 +661,7 @@ describe('joinByInput: приглашения от контакта и кана�
     (getCommunities as any).mockResolvedValue([]);
     (fetchCommunity as any).mockResolvedValue(null);
     (spectateCommunity as any).mockResolvedValue({});
-    (sendContactRequest as any).mockResolvedValue({});
+    (createDirect as any).mockResolvedValue({});
   });
 
   it.each([
@@ -659,22 +674,23 @@ describe('joinByInput: приглашения от контакта и кана�
   ])('%s — отправляет заявку контакту', async (_name, input) => {
     const result = await joinByInput(input);
     expect(result.status).toBe('contact');
-    expect(sendContactRequest).toHaveBeenCalledTimes(1);
-    // The store passes hex; sendContactRequest converts it to zQ3 (covered in messaging.test.ts).
-    const [sentId] = (sendContactRequest as any).mock.calls[0];
+    expect(createDirect).toHaveBeenCalledTimes(1);
+    // The store passes the key as it is; the Rust adapter converts it to
+    // multibase for status-go (covered in chat/status.rs).
+    const [sentId] = (createDirect as any).mock.calls[0];
     expect(sentId).toBe(communityIdFromInvite(`#${KEY}`));
     expect(sentId).toMatch(/^0x[0-9a-fA-F]{66}$/);
   });
 
   it('ссылка на канал не уходит в заявку контакту', async () => {
     await joinByInput('https://status.app/cc/11923aa7-3b7a-41db-bf56-55e1d0cf4be2#' + KEY);
-    expect(sendContactRequest).not.toHaveBeenCalled();
+    expect(createDirect).not.toHaveBeenCalled();
   });
 
   it('текст без ключа и ссылки — понятная ошибка', async () => {
     const result = await joinByInput('привет, как дела');
     expect(result.status).toBe('failed');
-    expect(sendContactRequest).not.toHaveBeenCalled();
+    expect(createDirect).not.toHaveBeenCalled();
   });
 });
 
@@ -689,7 +705,7 @@ describe('joinByInput: имя .stateofus.eth', () => {
     vi.clearAllMocks();
     (getChats as any).mockResolvedValue([]);
     (getContacts as any).mockResolvedValue({ result: [] });
-    (sendContactRequest as any).mockResolvedValue({});
+    (createDirect as any).mockResolvedValue({});
     (ensPublicKeyOf as any).mockResolvedValue(`0x04${X}${Y}`);
   });
 
@@ -700,7 +716,7 @@ describe('joinByInput: имя .stateofus.eth', () => {
     const result = await joinByInput(input);
     expect(result.status).toBe('contact');
     expect(ensPublicKeyOf).toHaveBeenCalledWith(1, expectedName);
-    const [sentId] = (sendContactRequest as any).mock.calls[0];
+    const [sentId] = (createDirect as any).mock.calls[0];
     // The uncompressed 0x04 key is compressed: odd Y gives the 03 prefix.
     expect(sentId).toBe(`0x03${X}`);
   });
@@ -709,7 +725,7 @@ describe('joinByInput: имя .stateofus.eth', () => {
     (ensPublicKeyOf as any).mockResolvedValue('');
     const result = await joinByInput('stauri.stateofus.eth');
     expect(result.status).toBe('failed');
-    expect(sendContactRequest).not.toHaveBeenCalled();
+    expect(createDirect).not.toHaveBeenCalled();
   });
 });
 
@@ -777,5 +793,84 @@ describe('ожидающая заявка: статус контакта важ�
     expect(item).toBeDefined();
     expect(item!.isPendingRequest).toBe(false);
     expect(item!.isRequestSent).toBe(true);
+  });
+});
+
+describe('createAndOpenChannel: доменные команды', () => {
+  beforeEach(() => {
+    resetChats();
+    vi.clearAllMocks();
+    (getChats as any).mockResolvedValue([]);
+    (getContacts as any).mockResolvedValue({ result: [] });
+    (getCommunities as any).mockResolvedValue([]);
+  });
+
+  it('Logos: группа с именем, описанием и участниками', async () => {
+    const member = 'ab'.repeat(32);
+    (createGroup as any).mockResolvedValue({
+      id: 'convo-1', backend: 'logos', kind: 'group', title: 'Team', description: 'Desc',
+      members: [], live: true, history_only: false, active: true, muted: false,
+      unread_count: 0, community_id: null,
+    });
+    const res = await createAndOpenChannel({
+      name: ' Team ', description: ' Desc ', kind: 'news', format: 'logos',
+      members: [` ${member} `, ''],
+    });
+    expect(res.ok).toBe(true);
+    expect(createGroup).toHaveBeenCalledWith('Team', 'Desc', [member]);
+    expect(createStatusChannel).not.toHaveBeenCalled();
+    expect(chatsState.selected?.id).toBe('convo-1');
+    expect(chatsState.selected?.backend).toBe('logos');
+  });
+
+  it('Logos: неверный адрес участника отклоняется до вызова', async () => {
+    const res = await createAndOpenChannel({
+      name: 'Team', description: '', kind: 'news', format: 'logos', members: ['not-an-address'],
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/64/);
+    expect(createGroup).not.toHaveBeenCalled();
+  });
+
+  it('Logos: пустое имя отклоняется', async () => {
+    const res = await createAndOpenChannel({
+      name: '  ', description: '', kind: 'news', format: 'logos',
+    });
+    expect(res.ok).toBe(false);
+    expect(createGroup).not.toHaveBeenCalled();
+  });
+
+  it('Status: канал AKK создаётся доменной командой', async () => {
+    (createStatusChannel as any).mockResolvedValue({
+      id: '0xcommchan', backend: 'status', kind: 'group', title: 'News', description: 'd',
+      members: [], live: true, history_only: false, active: true, muted: false,
+      unread_count: 0, community_id: '0xcomm',
+    });
+    const res = await createAndOpenChannel({
+      name: 'News', description: 'Daily', kind: 'request', format: 'status',
+    });
+    expect(res.ok).toBe(true);
+    expect(createStatusChannel).toHaveBeenCalledWith('News', 'Daily', 'request');
+    expect(createGroup).not.toHaveBeenCalled();
+  });
+});
+
+describe('joinByInput: адрес Logos', () => {
+  it('открывает чат 1:1 в новом формате', async () => {
+    resetChats();
+    vi.clearAllMocks();
+    (getChats as any).mockResolvedValue([]);
+    (getContacts as any).mockResolvedValue({ result: [] });
+    (getCommunities as any).mockResolvedValue([]);
+    const peer = 'cd'.repeat(32);
+    (createDirect as any).mockResolvedValue({
+      id: 'convo-direct', backend: 'logos', kind: 'direct', title: '', description: '',
+      members: [peer], live: true, history_only: false, active: true, muted: false,
+      unread_count: 0, community_id: null,
+    });
+    const res = await joinByInput(peer);
+    expect(res.status).toBe('opened');
+    expect(createDirect).toHaveBeenCalledWith(peer);
+    expect(chatsState.selected?.id).toBe('convo-direct');
   });
 });

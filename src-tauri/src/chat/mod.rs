@@ -161,49 +161,141 @@ pub async fn logos_status() -> Option<LogosInfo> {
     logos::status()
 }
 
-/// Sends a text message to a Logos channel; returns the message id.
-///
-/// # Errors
-/// `Config` for an empty or overlong text or a closed client; `Backend` when
-/// logos-chat refuses to send.
-#[tauri::command]
-pub async fn logos_send_message(channel_id: String, text: String) -> AppResult<String> {
-    tokio::task::spawn_blocking(move || logos::send_message_blocking(channel_id, text))
-        .await
-        .map_err(|e| AppError::internal(format!("logos send panicked: {e}")))?
+/// Whether `peer` is a Logos address: the hex of a 32-byte Ed25519 key, exactly
+/// 64 hex digits without a `0x` prefix (`logos_chat` displays it that way).
+/// Status keys and community ids carry `0x` or the multibase `z` prefix, so the
+/// two formats do not overlap.
+pub fn is_logos_address(peer: &str) -> bool {
+    let value = peer.trim();
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Creates a direct Logos conversation with `peer` (a Logos address).
-///
-/// # Errors
-/// `Config` for a closed client; `Backend` when logos-chat refuses the address
-/// or the creation.
-#[tauri::command]
-pub async fn logos_create_direct(peer: String) -> AppResult<Channel> {
-    tokio::task::spawn_blocking(move || logos::create_direct_blocking(peer))
+async fn is_logos_channel(channel_id: String) -> AppResult<bool> {
+    tokio::task::spawn_blocking(move || logos::owns_channel_blocking(&channel_id))
         .await
-        .map_err(|e| AppError::internal(format!("logos direct panicked: {e}")))?
+        .map_err(|e| AppError::internal(format!("logos channel check panicked: {e}")))
 }
 
-/// Creates a Logos group (channel) with only this installation as a member.
+/// Sends a text message to a channel of either format and returns the sent
+/// message. `community_id` and `response_to` are the Status comment fields: a
+/// Logos channel takes only the text.
 ///
 /// # Errors
-/// `Config` for an empty name or a closed client; `Backend` when logos-chat
-/// refuses the creation.
+/// `Config` for an empty or overlong text, or a closed Logos client; `Backend`
+/// when the messenger of the channel refuses the send.
 #[tauri::command]
-pub async fn logos_create_group(name: String, description: String) -> AppResult<Channel> {
-    tokio::task::spawn_blocking(move || logos::create_group_blocking(name, description))
+pub async fn messaging_send(
+    channel_id: String,
+    text: String,
+    community_id: Option<String>,
+    response_to: Option<String>,
+) -> AppResult<Message> {
+    if is_logos_channel(channel_id.clone()).await? {
+        let own = logos::status().map(|info| info.address).unwrap_or_default();
+        let id_channel = channel_id.clone();
+        let sent_text = text.clone();
+        let id = tokio::task::spawn_blocking(move || {
+            logos::send_message_blocking(id_channel, sent_text)
+        })
         .await
-        .map_err(|e| AppError::internal(format!("logos group panicked: {e}")))?
+        .map_err(|e| AppError::internal(format!("logos send panicked: {e}")))??;
+        return Ok(Message {
+            id,
+            channel_id,
+            sender: own,
+            content: text,
+            timestamp_ms: logos_store::now_ms().max(0) as u64,
+            delivered: false,
+            from_self: true,
+        });
+    }
+    status::send_message(
+        &channel_id,
+        &text,
+        community_id.as_deref().unwrap_or(""),
+        response_to.as_deref().unwrap_or(""),
+    )
+    .await
 }
 
-/// Adds members (Logos addresses) to a Logos group.
+/// Creates a direct chat with `peer`. An address of the new format (64 hex
+/// digits) opens a Logos direct conversation; any other key is a Status key and
+/// sends a contact request.
 ///
 /// # Errors
-/// `Config` for an empty list or a closed client; `Backend` when logos-chat
-/// refuses the add.
+/// `Config` for an empty or malformed peer; `Backend` when the messenger refuses
+/// the creation.
 #[tauri::command]
-pub async fn logos_add_members(channel_id: String, members: Vec<String>) -> AppResult<()> {
+pub async fn messaging_create_direct(peer: String) -> AppResult<Channel> {
+    let peer = peer.trim().to_string();
+    if peer.is_empty() {
+        return Err(AppError::config("peer is required"));
+    }
+    if is_logos_address(&peer) {
+        return tokio::task::spawn_blocking(move || logos::create_direct_blocking(peer))
+            .await
+            .map_err(|e| AppError::internal(format!("logos direct panicked: {e}")))?;
+    }
+    status::create_direct(&peer).await
+}
+
+/// Creates a new-format channel: a Logos group with `name` and `description`,
+/// and, when given, with `members` (Logos addresses) added right away.
+///
+/// # Errors
+/// `Config` for an empty name or a closed Logos client; `Backend` when
+/// logos-chat refuses the creation or the member add.
+#[tauri::command]
+pub async fn messaging_create_group(
+    name: String,
+    description: String,
+    members: Option<Vec<String>>,
+) -> AppResult<Channel> {
+    let members = members.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        let channel = logos::create_group_blocking(name, description)?;
+        if members.is_empty() {
+            return Ok(channel);
+        }
+        let id = channel.id.clone();
+        logos::add_members_blocking(id.clone(), members)?;
+        Ok(logos::list_channels_blocking()
+            .ok()
+            .and_then(|list| list.into_iter().find(|c| c.id == id))
+            .unwrap_or(channel))
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("logos group panicked: {e}")))?
+}
+
+/// Creates an old-format channel: a Status community holding a single channel
+/// (the AKK scheme). `kind` is `news`, `request` or `issues`.
+///
+/// # Errors
+/// `Config` for an empty or overlong name/description or an unknown kind;
+/// `Backend` when the messenger is not running or refuses the creation.
+#[tauri::command]
+pub async fn messaging_create_status_channel(
+    name: String,
+    description: String,
+    kind: String,
+) -> AppResult<Channel> {
+    status::create_channel(&name, &description, &kind).await
+}
+
+/// Adds members (Logos addresses) to a group. Only the new format has this:
+/// a Status channel is joined by invite link or a join request.
+///
+/// # Errors
+/// `Config` for an empty list, a closed Logos client or a Status channel;
+/// `Backend` when logos-chat refuses the add.
+#[tauri::command]
+pub async fn messaging_add_members(channel_id: String, members: Vec<String>) -> AppResult<()> {
+    if !is_logos_channel(channel_id.clone()).await? {
+        return Err(AppError::config(
+            "adding members is supported only for Logos channels",
+        ));
+    }
     tokio::task::spawn_blocking(move || logos::add_members_blocking(channel_id, members))
         .await
         .map_err(|e| AppError::internal(format!("logos add members panicked: {e}")))?
@@ -235,6 +327,24 @@ mod tests {
         assert_eq!(value["history_only"], false);
         let back: Channel = serde_json::from_value(value).unwrap();
         assert_eq!(back, channel);
+    }
+
+    #[test]
+    fn a_logos_address_is_64_hex_digits_and_status_keys_are_not() {
+        // A Logos address is the hex of a 32-byte Ed25519 key, no prefix.
+        assert!(is_logos_address(&"ab".repeat(32)));
+        assert!(is_logos_address(&format!(" {} ", "01".repeat(32))));
+        // Status keys (compressed 33 bytes with 0x, base58botc) and community ids
+        // (0x + 32 bytes) are not Logos addresses.
+        assert!(!is_logos_address(&format!("0x03{}", "ab".repeat(32))));
+        assert!(!is_logos_address(&format!("0x{}", "ab".repeat(32))));
+        assert!(!is_logos_address(
+            "zQ3shuaXi1bQ6iVowkgm6eUtt5PPToUUpifePDvereeupioks"
+        ));
+        assert!(!is_logos_address(""));
+        assert!(!is_logos_address(&"zz".repeat(32)));
+        assert!(!is_logos_address(&"ab".repeat(31)));
+        assert!(!is_logos_address(&"ab".repeat(33)));
     }
 
     #[test]

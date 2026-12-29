@@ -8,21 +8,40 @@ import { statusState } from '$lib/stores/statusStore.svelte';
 import { feedsState } from '$lib/stores/feedsStore.svelte';
 import {
   getChatMessages,
-  sendChatMessage,
   editMessage,
   deleteMessageForEveryone,
   deleteMessageForMe,
 } from '$lib/status/messaging';
+import { sendMessage, listMessages } from '$lib/chat/api';
 import { scenarioLog } from '$lib/utils/scenario';
 
 vi.mock('$lib/status/messaging', () => ({
   getChatMessages: vi.fn(),
-  sendChatMessage: vi.fn(),
   editMessage: vi.fn(),
   deleteMessageForEveryone: vi.fn(),
   deleteMessageForMe: vi.fn(),
   isReply: (m: any) => !!m?.responseTo,
 }));
+
+// The domain boundary: sending goes through `messaging_send` for both formats.
+vi.mock('$lib/chat/api', () => ({
+  listMessages: vi.fn(),
+  sendMessage: vi.fn(),
+  addMembers: vi.fn(),
+}));
+
+/** The sent message as the domain command returns it (no id: local echo). */
+function sentMessage(channelId: string, text: string): any {
+  return {
+    id: '',
+    channel_id: channelId,
+    sender: ME,
+    content: text,
+    timestamp_ms: 0,
+    delivered: false,
+    from_self: true,
+  };
+}
 
 vi.mock('$lib/status/akk', () => ({
   pendingJoinRequests: vi.fn().mockResolvedValue([]),
@@ -168,7 +187,7 @@ async function openMenu(text: string) {
 describe('ChatMain: message menu', () => {
   beforeEach(() => {
     fetchMock.mockReset();
-    vi.mocked(sendChatMessage).mockReset();
+    vi.mocked(sendMessage).mockReset();
     vi.mocked(editMessage).mockReset();
     vi.mocked(deleteMessageForEveryone).mockReset();
     vi.mocked(deleteMessageForMe).mockReset();
@@ -247,7 +266,7 @@ describe('ChatMain: message menu', () => {
     await settle();
 
     expect(editMessage).toHaveBeenCalledWith('0x01', 'mine, fixed');
-    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
     expect(screen.getByText('mine, fixed')).toBeInTheDocument();
     expect(screen.getByText('edited')).toBeInTheDocument();
     expect(field.value).toBe('');
@@ -336,7 +355,7 @@ describe('ChatMain: message menu', () => {
   });
 
   it('send: pick a chat, the message goes there with its author', async () => {
-    vi.mocked(sendChatMessage).mockResolvedValue({});
+    vi.mocked(sendMessage).mockImplementation(async (id: string, text: string) => sentMessage(id, text));
     render(ChatMain);
     await settle();
     await openMenu('theirs');
@@ -349,7 +368,7 @@ describe('ChatMain: message menu', () => {
     await fireEvent.click(screen.getByText('Bob'));
     await settle();
 
-    const [to, text] = vi.mocked(sendChatMessage).mock.calls[0];
+    const [to, text] = vi.mocked(sendMessage).mock.calls[0];
     expect(to).toBe('0xbob');
     // The header names the chat the message came from, then its author.
     expect(text.split('\n')[0]).toMatch(/^↪ Forwarded from Alice · /);
@@ -375,8 +394,8 @@ describe('ChatMain: composer', () => {
   beforeEach(() => {
     fetchMock.mockReset();
     fetchMock.mockResolvedValue(reply());
-    vi.mocked(sendChatMessage).mockReset();
-    vi.mocked(sendChatMessage).mockResolvedValue({});
+    vi.mocked(sendMessage).mockReset();
+    vi.mocked(sendMessage).mockImplementation(async (id: string, text: string) => sentMessage(id, text));
     statusState.backendRunning = true;
     statusState.publicKey = ME;
     chatsState.selected = ALICE;
@@ -394,11 +413,29 @@ describe('ChatMain: composer', () => {
     await fireEvent.input(field, { target: { value: 'line one' } });
     await fireEvent.keyDown(field, { key: 'Enter', shiftKey: true });
     await settle();
-    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
 
     await fireEvent.keyDown(field, { key: 'Enter' });
     await settle();
-    expect(sendChatMessage).toHaveBeenCalledWith('0xalice', 'line one', '', '');
+    expect(sendMessage).toHaveBeenCalledWith('0xalice', 'line one', { communityId: '', responseTo: '' });
+  });
+
+  it('Logos: отправка идёт доменной командой только с текстом', async () => {
+    vi.mocked(listMessages).mockResolvedValue({ messages: [], cursor: '' });
+    chatsState.selected = {
+      id: 'convo-1', name: 'Team', type: 'channel', backend: 'logos', canPost: true,
+    } as any;
+    render(ChatMain);
+    await settle();
+    const field = screen.getByPlaceholderText('Type a message...') as HTMLTextAreaElement;
+    await fireEvent.input(field, { target: { value: 'logos hi' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await settle();
+    expect(sendMessage).toHaveBeenCalledWith('convo-1', 'logos hi', {
+      communityId: '',
+      responseTo: '',
+    });
+    expect(screen.getByText('logos hi')).toBeInTheDocument();
   });
 
   it('two unsaved messages in a row do not collide on their keys', async () => {
