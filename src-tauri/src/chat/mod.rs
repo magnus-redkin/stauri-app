@@ -133,6 +133,27 @@ pub async fn messaging_messages(
     status::messages(&channel_id, limit, &cursor.unwrap_or_default()).await
 }
 
+/// Runs `f` on a fresh OS thread with no tokio runtime context and waits for
+/// its result.
+///
+/// `embedded-logos-delivery` refuses to start its node when
+/// `tokio::runtime::Handle::try_current()` is set — and `spawn_blocking` threads
+/// still carry the handle, so the client would never open from there. The node
+/// builds its own runtime and blocks while connecting, hence a plain thread.
+async fn run_outside_tokio<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> AppResult<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("logos-worker".into())
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| AppError::internal(format!("cannot spawn a Logos thread: {e}")))?;
+    rx.await
+        .map_err(|e| AppError::internal(format!("the Logos thread stopped: {e}")))
+}
+
 /// Opens the embedded Logos client of the signed-in profile.
 ///
 /// The database key is derived from the profile password; the key never leaves
@@ -143,15 +164,13 @@ pub async fn messaging_messages(
 /// when the profile directory, database or node cannot be opened.
 #[tauri::command]
 pub async fn logos_open(password: String) -> AppResult<LogosInfo> {
-    tokio::task::spawn_blocking(move || logos::open_blocking(password))
-        .await
-        .map_err(|e| AppError::internal(format!("logos open panicked: {e}")))?
+    run_outside_tokio(move || logos::open_blocking(password)).await?
 }
 
 /// Closes the embedded Logos client, if open.
 #[tauri::command]
 pub async fn logos_close() {
-    let _ = tokio::task::spawn_blocking(logos::close_blocking).await;
+    let _ = run_outside_tokio(logos::close_blocking).await;
 }
 
 /// Info of the open Logos client: address, installation, preset; `null` when
@@ -327,6 +346,29 @@ mod tests {
         assert_eq!(value["history_only"], false);
         let back: Channel = serde_json::from_value(value).unwrap();
         assert_eq!(back, channel);
+    }
+
+    #[test]
+    fn the_logos_worker_thread_is_outside_any_tokio_runtime() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (blocking_has_rt, worker_has_rt) = rt.block_on(async {
+            // A spawn_blocking thread keeps the runtime handle: that is why
+            // open_blocking must not run there. The worker thread has none.
+            let blocking =
+                tokio::task::spawn_blocking(|| tokio::runtime::Handle::try_current().is_ok())
+                    .await
+                    .unwrap();
+            let worker = run_outside_tokio(|| tokio::runtime::Handle::try_current().is_ok())
+                .await
+                .unwrap();
+            (blocking, worker)
+        });
+        assert!(blocking_has_rt, "spawn_blocking keeps the runtime handle");
+        assert!(!worker_has_rt, "the Logos worker thread has no runtime");
     }
 
     #[test]

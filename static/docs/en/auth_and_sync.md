@@ -214,7 +214,13 @@ The app distinguishes two cases by the `keyUid` derived from the phrase:
   This is not a typo: the profile sits here under a different password, and it cannot be
   guessed. The screen offers to delete the local copy and restore from scratch
   (`resetLocalProfileAndRestore`). Message history and settings on this device are lost
-  in the process, and the warning is shown before the press.
+  in the process, and the warning is shown before the press. Before the deletion the
+  profile folder (`<data>/<network>/keystore/<keyUid>`) is copied to
+  `<data>/<network>/profile-backups/` by `profile_backup` / `profile_restore_backup` /
+  `profile_discard_backup`: if the restore after the deletion fails, the snapshot goes
+  back and so does the profile in the list; on success or a final error the snapshot is
+  removed. When the snapshot cannot be made, the deletion does not happen. With the
+  backend not running, restore and reset return an error instead of "success".
 
 A trap for anyone debugging this: `RestoreAccountAndLogin` answers `{"error":""}` on
 failure too. The real result arrives as the `node.login` signal. Taking the synchronous
@@ -494,34 +500,37 @@ earlier would mean asking for a password to a door that does not exist yet.
 
 ## 9. Debugging
 
-The trace goes to `bridge-trace.log` in the app's data directory. Passwords and seed
-phrases never appear there — only lengths and outcomes.
+The bridge trace goes to `bridge-trace.log` in the app's data directory only in a debug
+build started with `STAURI_DEBUG_TRACE=1`. A release build neither creates the file nor
+sends its lines to logcat, and a `bridge-trace.log` left by earlier runs is removed at
+startup. Release diagnostics are the usual `stauri.<date>.log` with secret redaction
+(see `logging.rs`); the trace file is not collected for support.
+
+The trace of a debug build looks like this:
 
 ```
+call LoginAccount body=…b
+ok LoginAccount len=… text=…
 credential pin saved network=mainnet key=0xcbae7ed2
 credential pin open network=mainnet key=0xcbae7ed2 ok=false
 credential pin saved from pairing key=0xcbae7ed2
-note {"kind":"create","len":32,"sha256_16":"…"}
-note {"kind":"login","len":32,"sha256_16":"…"}
 pairing sender started key=0xcbae7ed2 stringLen=412 syncMessages=true
-pairing received account key=0xcbae7ed2 passwordLen=32
+pairing received account key=0xcbae7ed2
 ```
 
-Reading `note`: `len` is the password length (32 means generated, shorter means typed),
-and `sha256_16` is the first sixteen characters of its hash, enough to tell one value
-from another without revealing either.
+Passwords, seed phrases and anything derived from the password (length, hash) never go
+into the trace. `note {...}` lines come only from `scenarioLog` (Android) and frontend
+notes.
 
-On Android:
+On Android, a debug build sends the same trace to logcat:
 
 ```
 adb logcat -s stauri
 ```
 
-A release build is not debuggable, so `run-as` will not reach the trace file — on a
-release APK logcat is the only way to read it.
-
-The absence of `credential pin` lines during a live login means the profile went down the
-password path. That is the first question to ask whenever "the profile does not open".
+If there are no `credential pin` lines during a live login, check that the build is a
+debug build and `STAURI_DEBUG_TRACE=1` is set. That is the first question to ask
+whenever "the profile does not open".
 
 ---
 

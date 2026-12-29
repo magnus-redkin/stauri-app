@@ -31,6 +31,7 @@ import {
   keyUidFromMnemonic,
   deleteProfile,
 } from '$lib/status/api';
+import { startLogos } from '$lib/logos/client';
 
 vi.mock('$lib/status/api', () => ({
   startBackend: vi.fn(),
@@ -51,6 +52,12 @@ vi.mock('$lib/status/api', () => ({
 }));
 
 // Signals arrive as a Tauri event now, not over a WebSocket.
+// The Logos client opens after sign-in; the store only hands it the password.
+vi.mock('$lib/logos/client', () => ({
+  startLogos: vi.fn(),
+  closeLogos: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn().mockResolvedValue(() => {}),
 }));
@@ -257,6 +264,10 @@ describe('перезапуск ноды после записи провайде
     expect(loginAccount).toHaveBeenNthCalledWith(2, 'pass', 'key-uid-1');
     // messenger starts only after the restart — once.
     expect(startMessenger).toHaveBeenCalledTimes(1);
+    // The Logos client opens on the restart path too: a fresh profile returns
+    // early from login/createAccount and would otherwise never start it.
+    expect(startLogos).toHaveBeenCalledTimes(1);
+    expect(startLogos).toHaveBeenCalledWith('pass');
   });
 
   it('ждёт остановки ноды ДО повторного входа', async () => {
@@ -328,6 +339,8 @@ describe('перезапуск ноды после записи провайде
     expect(logout).toHaveBeenCalledTimes(1);
     expect(loginAccount).toHaveBeenCalledTimes(1);
     expect(startMessenger).toHaveBeenCalledTimes(1);
+    expect(startLogos).toHaveBeenCalledTimes(1);
+    expect(startLogos).toHaveBeenCalledWith('pass');
   });
 });
 

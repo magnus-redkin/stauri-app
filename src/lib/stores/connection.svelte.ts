@@ -245,6 +245,10 @@ async function restartNodeForProviders(password: string, keyUid: string): Promis
 
   await configureWalletRpc();
   await startMessengerGuarded();
+  // The Logos client has not been opened yet on this path: the callers that
+  // restart return early before their own `startLogos`, so a fresh profile (or
+  // any sign-in that rewrote providers) would stay without the new format.
+  void startLogos(password);
   return true;
 }
 

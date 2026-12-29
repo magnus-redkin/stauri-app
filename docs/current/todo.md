@@ -98,8 +98,34 @@
         форма канала выбирает формат (Logos по умолчанию при открытом клиенте,
         Status — для совместимости со Status Desktop), в панели «Мой адрес»
         показан адрес Logos, в меню Logos-группы — «Добавить участников».
-        Дальше — приёмка с Basecamp (1:1, группа, участники), правки/удаление
-        сообщений Status через доменные команды, транспорт Notes в Logos.
+        Приёмка с Basecamp (2026-12-29, agent-desktop, изолированные профили,
+        logos.test, Basecamp v0.4.2 через distrobox): Stauri → Basecamp 1:1 —
+        из Stauri по адресу Basecamp создаётся DirectV1, сообщение
+        «hello from Stauri direct…» видно в Basecamp (statictext); 1:1 из
+        Basecamp по адресу Stauri создаётся, но ответ Basecamp → Stauri не
+        доставляется: 4 отправки подряд упали `NotPropagated: Unable to send
+        within the delivery window` (исходящие официального chat_module на
+        logos.test; входящие от Stauri при этом доходят). Канал Logos из UI
+        Stauri: группа GroupV3 с участником Basecamp создаётся, `add_member`
+        асинхронный (commit merged через ~2 мин, до этого `groupv3.add_member:
+        no members to add`), приглашение Basecamp обрабатывает
+        (`Process V3 WelcomeMessage`), группа видна в Basecamp
+        (`Group Interop Group 20261229, 1 unread`); сообщение, отправленное до
+        commit, новый участник не получил, следующее — видно. Найдено и
+        исправлено по ходу: (1) на свежем профиле и при перезапуске ноды
+        `startLogos` пропускался из-за раннего `return` после
+        `restartNodeForProviders`; (2) `logos_open` падал `start blocks the
+        calling thread: call it outside a tokio runtime` — `spawn_blocking`
+        сохраняет контекст tokio, клиент открывается/закрывается на отдельном
+        OS-потоке. Ограничения Basecamp: при перезапуске `chat_ui_backend`
+        иногда получает `token not recognized` от `chat_module`; RLN-кошелёк
+        старого профиля не успевает синхронизироваться за окно старта delivery
+        (`rln_lez_module … get_registry_bounds`), помогает сброс
+        `module_data/rln_lez_module`; беседа после перезапуска помечается
+        «from a previous session». Дальше — правки/удаление сообщений Status
+        через доменные команды, транспорт Notes в Logos; для обратного
+        направления на logos.test нужны повторы отправки (как в
+        `stauri-logos-chat` README) или проверка на logos.dev.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,

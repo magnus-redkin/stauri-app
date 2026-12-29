@@ -5,11 +5,9 @@ official Logos Basecamp (or another official Logos chat client) and Stauri,
 sends messages in both directions, and verifies the visible result in both
 windows with `agent-desktop`.
 
-**Status:** the full flow is blocked until Stauri has a `logos-chat-module`
-adapter. Current Stauri builds speak to status-go channels, while Logos
-Basecamp uses the `logos-chat` transport and content topics. Use this
-playbook to check compatibility as soon as the adapter and test application
-`stauri-logos-chat` are ready; see `docs/ru/logos_migration.md` §7.
+**Status:** Stauri has the built-in `logos-chat` adapter since 2026-12-29, so
+the flow can be run against the real Basecamp window; see the run notes at the
+end of this file. See `docs/ru/logos_migration.md` §7 for the plan.
 
 ## Participants
 
@@ -83,3 +81,54 @@ marking the scenario as passed.
 - If the accessibility tree is empty or a QML popup cannot be operated
   headless, try `QT_ACCESSIBILITY=1` and `--headed`.
 - Refs are snapshot-scoped; refresh after each UI change.
+
+## Run notes (Stauri ↔ Logos Basecamp, 2026-12-29)
+
+Environment used: Stauri debug build (`pnpm dev` + `src-tauri/target/debug/tauri-app`
+with `LD_LIBRARY_PATH=src-tauri/target/debug`, isolated `STAURI_DATA_DIR` /
+`STAURI_CONFIG_DIR`, `STAURI_LOGOS_PRESET=logos.test`); Logos Basecamp 0.4.2
+started through `distrobox enter logos-env -- env XDG_DATA_HOME=… XDG_CONFIG_HOME=…
+LOGOS_USER_DIR=… QT_ACCESSIBILITY=1 /home/magnus/Admin/squashfs-root/AppRun`.
+A fresh `LOGOS_USER_DIR` has no chat modules: copy `modules/` and `plugins/`
+from the existing `~/.local/share/Logos/LogosBasecamp/` install (binaries only,
+not `module_data/`), then open the Chat app in Basecamp once.
+
+Addresses: a Logos address is 64 hex digits without `0x` (Ed25519 key).
+Basecamp shows its own via **Copy my address** in the Chat app; Stauri shows
+its own in the chat section, button **Мой адрес в сети** (the address is also
+logged once at `logos chat opened` with `RUST_LOG=info`, never the password).
+
+Observed steps and results:
+
+- Stauri → Basecamp 1:1: paste the Basecamp address into **Подключить по
+  приглашению** in Stauri; it creates a DirectV1 conversation and opens it.
+  A message sent from the Stauri composer appears in Basecamp as the exact
+  text (accessible `statictext` in the Basecamp window).
+- Basecamp → Stauri 1:1: **New chat → Direct message** with the Stauri address
+  creates a conversation in Basecamp, but on `logos.test` the official
+  `chat_module` outbound failed every time with `NotPropagated: Unable to send
+  within the delivery window` (logged ~90 s after `sent … bytes`); nothing
+  reaches Stauri's `app.db` or window. Stauri's own outbound through the
+  embedded client succeeded on the first attempt; incoming from Stauri arrives
+  in Basecamp. Retry or run on `logos.dev` for the reverse direction.
+- Logos channel (group): **+ New channel** in Stauri with the Logos format
+  (default while the Logos client is open), a name, a description and the
+  Basecamp address as a member. The group is GroupV3; `add_member` is
+  asynchronous — until the commit merges (about two minutes) the log shows
+  `groupv3.add_member … no members to add to mls::group, ignoring`, and a
+  message sent before the merge is not decryptable for the new member. Once
+  merged, Basecamp logs `Process V3 WelcomeMessage` and shows
+  `Group <name>, 1 unread`; the next Stauri message appears in the group.
+  The Basecamp reply hits the same outbound `NotPropagated` as for 1:1.
+- Basecamp restart caveats: `chat_ui_backend` sometimes fails with
+  `chat_module: call to 'chat_module' rejected: token not recognized`;
+  an existing profile's RLN wallet does not finish syncing within the delivery
+  start window (`rln_lez_module … get_registry_bounds failed`), so delivery
+  fails to start — resetting only `module_data/rln_lez_module` in the isolated
+  profile gives a fresh wallet that starts; conversations come back as
+  `from a previous session` (history only) after a restart.
+
+Record the exact message texts, both addresses, the preset and the Basecamp
+version with the result; the messages are verified in Basecamp via the
+accessibility tree and in Stauri via OCR of the window screenshot (the
+WebKitGTK tree exposes controls but not message text).
