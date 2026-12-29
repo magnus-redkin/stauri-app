@@ -222,34 +222,43 @@ needs extension points that by default allow everything:
 
 1. **Research** of `logos-chat-module`/`libchat`: API, transport, format,
    storage, Basecamp resource use. Done; results below.
-2. **First stage—Chats and Channels as in Logos** (once this plan is fixed):
-   - **first, a Rust probe and measurements** (see §6, "Embedding the library
-     instead of logoscore"): a small Rust binary on `logos_chat::open` in
-     `stauri-logos-chat`; 1:1 and a group with the `probe.py` daemons and with
-     Basecamp (compatibility), conversations and address surviving a restart
-     (`IdentityMode::LoadOrCreate`), RSS/CPU idle and under load, a light node
-     mode if there is one; results go to §7.1;
+2. **First stage—1:1 chats and Channels in both formats, transparent to the
+   user** (once this plan is fixed). The goal: 1:1 chats and channels work in
+   the old Status format and in the new Logos format; the adapter chooses the
+   format and the user does not see it. New chats and channels are created in
+   Logos, old Status ones keep working through the previous adapter;
+   `status-go` stays in parallel. The core modules are **Messaging**,
+   **Notes**, **Wallet**:
+   - **Messaging—domain model and two adapters:** `src-tauri/src/chat/` with
+     `Channel`/`Message` (channel = Logos group / Status channel, 1:1 =
+     direct); the `chat/status.rs` adapter normalises `wakuext_*` into the
+     model without changing behaviour; the `chat/logos.rs` adapter runs on the
+     embedded `logos-chat` (`logos_chat::open`, `direct`/`group`, roster,
+     sending, delivery, events, `history_only` honestly read-only, its own
+     storage in `app.db`, `data_dir`, `DbKey` from the profile); the adapter
+     is chosen per conversation, not by the user. **Messaging has no roles, no
+     BPL labels and no special mode**: they stay separate plugins later
+     (items 6–7) if ever needed. The Rust probe and measurements (see §6) are
+     done; results are in §7.1;
+   - **transparent UX:** one list of Status and Logos conversations; 1:1 and
+     channels are created in Logos; opening, reading, sending, the roster,
+     invitations and `history_only` go through the conversation's adapter;
+     Status fields (attachments, replies, edits) appear as a "superset" in the
+     UI/text; Status communities stay a grouping of channels as before;
+   - **Notes—a permanent core module of Stauri** (see §7.6), alongside
+     Messaging and Wallet rather than a plugin: notes are read in their current
+     state from any device (desktop and phone) without a synchronisation
+     procedure;
    - **cross-building for mobile**: `liblogosdelivery` and the Rust part for
-     Android `arm64-v8a` with a run on a device, then iOS (`aarch64-apple-ios`)
-     on a GitHub Actions macOS runner (see §8); check RLN on mobile;
-   - the adapter architecture is decided only after the measurements; the
-     target is tens, not hundreds, of MB on a phone;
-   - domain model: channel = Logos group, 1:1 = direct channel, community =
-     grouping of channels (M:N, locally/in the UI), the message is the Logos
-     model; Status and RSS fields go to the UI or are encoded into the text;
-   - two adapters behind one boundary: the primary `logos-chat-module`, the old
-     `status-go` as a separate module; old chats/channels are normalised into
-     the new model and keep working; no real network migration in the first
-     stage;
-   - UI as in Basecamp Chat: conversation list, direct/group, a group
-     (name/description), roster, invitation by address, messages and delivery
-     status; `history_only` is shown honestly;
-   - tests: unit/component tests for Status/RSS/Logos normalisation and the
-     domain model; integration through `stauri-logos-chat`/the adapter;
-     agent-desktop Stauri ↔ Logos Basecamp/Chat for 1:1 and a group/channel
-     (create, invite, send/receive both ways, check the roster and history);
-     interop with Status Desktop must not break; isolated profiles and
-     directories.
+     Android `arm64-v8a` with a run on a device, then iOS
+     (`aarch64-apple-ios`) on a GitHub Actions macOS runner (see §8); check RLN
+     on mobile; the memory target is tens, not hundreds, of MB on a phone;
+     `Core` by default, `Edge` after the sending fix lands upstream;
+   - **tests:** unit/component tests for Status/Logos normalisation, the domain
+     model and notes merge; integration through the adapter and
+     `stauri-logos-chat`; agent-desktop Stauri ↔ Logos Basecamp/Chat for 1:1, a
+     group/channel and Notes on two instances; interop with Status Desktop must
+     not break; isolated profiles and directories.
 3. **Second stage—two-way external networks**: TG/Discord/WhatsApp through
    separate plugins on top of the working groups/channels mechanism; RSS stays
    one-way. A separate task.
@@ -259,13 +268,16 @@ needs extension points that by default allow everything:
    messages.
 5. **Extension points in the core** (for special mode): policy port, events,
    plugin storage, label and log fields; everything allowed by default.
-6. **The Roles plugin**: custom roles, grants, revocations, log; token-gated
+6. **The Roles plugin** (not part of the Messaging module; a separate plugin
+   later, if ever needed): custom roles, grants, revocations, log; token-gated
    as an optional condition later.
-7. **The BPL plugin**: chat labels, clearance in membership, explicit
+7. **The BPL plugin** (not part of the Messaging module; a separate plugin
+   later, if ever needed): chat labels, clearance in membership, explicit
    declassification with the checkbox, shared signed log; then key separation
    by level when the transport supports it.
-8. **Gradual replacement of status-go** for new chats; old ones stay on the
-   old adapter until parity. The wallet is a separate adapter and later.
+8. **`status-go` stays for now:** it runs in parallel with the Logos module;
+   new chats and channels go to Logos, old ones through the Status adapter.
+   The wallet is a separate adapter and later.
 
 ## 6. Research on logos-chat-module: what was found
 
@@ -706,6 +718,29 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   storing history and catching up.
 - **Notes:** *(empty so far)*
 
+### 7.6. Notes—a core module of Stauri
+
+- **Status:** a permanent core module alongside Messaging and Wallet; the
+  `stauri-dapp-notes` plugin and its host functions go away, and the Notes UI
+  becomes a native section of Stauri.
+- **Requirement:** notes are read in their current state from any device
+  (desktop and phone) without a synchronisation procedure. The local log is a
+  cache; on opening the section, returning to the window and on a live event
+  the module itself reads the history by cursor (all pages) and merges records
+  by LWW `(lamport, device)`; unsent records are flushed in the background
+  with retries. There is no "Sync" button.
+- **Format:** only the new one (`NoteRecord` v2); old plugin notes are not
+  migrated. Storage: `<data>/notes/<network>/<keyUid>/` (keyed by the Rust
+  session, fix C2).
+- **Transport:** Status—the personal chat `sha256(public key)` and the
+  community channel (as now, but with full pagination and live updates);
+  Logos—through the Logos module. The Logos transport option (a separate
+  "Notes" group or a topic derived from the profile key) is chosen after
+  checking how the Logos identity behaves on two devices of one profile; the
+  criterion is efficiency and no manual synchronisation.
+- **Coexistence:** during the transition both transports are read, and writes
+  go to the active one (Logos when available).
+
 ## 8. Building and pinning
 
 The modules are research-grade and revisions move often. Build the
@@ -749,6 +784,18 @@ Decided (2026-12-24):
   (`logos_chat::open`) in its own process; final once the Rust probe is
   measured.
 
+Decided (2026-12-29):
+
+- The main goal is 1:1 chats and channels in both formats, old Status and new
+  Logos, transparent to the user; the adapter chooses the format.
+- Notes is a permanent core module alongside Messaging and Wallet; current
+  state from any device without a synchronisation procedure; new format only,
+  old notes are not carried over.
+- Messaging has no roles and no BPL labels; they are separate modules later,
+  if needed.
+- `status-go` stays for now: it runs in parallel with the Logos module.
+- Status fields in a Logos channel appear as a "superset" in the UI/text.
+
 Open:
 
 - How to store communities: only locally in Stauri, or later publish metadata
@@ -768,3 +815,6 @@ Open:
   the fact of a downgrade.
 - Token-gated roles as a separate condition later; do not pull them into the
   base plugin.
+- The Notes transport in Logos: a separate "Notes" group or a topic derived
+  from the profile key—decide after checking how the Logos identity behaves on
+  two devices of one profile.
