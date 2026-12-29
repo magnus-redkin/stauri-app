@@ -30,12 +30,18 @@
 //! route with `SendType: ENSRegister`, paid in SNT on mainnet and STT on
 //! Sepolia.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 
 use crate::core::backend::Backend;
 use crate::core::error::{AppError, AppResult};
+
+/// Timeout for one status-go RPC call in the ENS flow. Without it a hung
+/// backend call would keep a request in a non-terminal state forever.
+pub(crate) const BACKEND_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 use crate::router::{
     GAS_FEE_MEDIUM, execute_route, hex_u128, is_address, strip_hex_prefix, unique_uuid,
 };
@@ -269,7 +275,9 @@ fn route_params(
 /// # Errors
 /// `ErrorKind::Backend` when the settings cannot be read or carry no usable key.
 async fn chat_key(backend: Backend) -> AppResult<String> {
-    let settings = backend.call("settings_getSettings", json!([])).await?;
+    let settings = backend
+        .call_with_timeout("settings_getSettings", json!([]), BACKEND_CALL_TIMEOUT)
+        .await?;
     let key = settings
         .get("public-key")
         .and_then(|v| v.as_str())
@@ -293,7 +301,9 @@ async fn chat_key(backend: Backend) -> AppResult<String> {
 /// `ErrorKind::Backend` when the accounts cannot be listed; `ErrorKind::Config`
 /// when the address is not part of this profile.
 pub(crate) async fn ensure_account_member(backend: Backend, from: &str) -> AppResult<()> {
-    let accounts = backend.call("accounts_getAccounts", json!([])).await?;
+    let accounts = backend
+        .call_with_timeout("accounts_getAccounts", json!([]), BACKEND_CALL_TIMEOUT)
+        .await?;
     let list = accounts
         .as_array()
         .ok_or_else(|| AppError::backend("backend returned no accounts"))?;
@@ -334,7 +344,7 @@ pub async fn get_ens_quote(chain_id: u64, from: String, username: String) -> App
     let name = username.trim();
 
     let price_raw = backend
-        .call("ens_price", json!([chain_id]))
+        .call_with_timeout("ens_price", json!([chain_id]), BACKEND_CALL_TIMEOUT)
         .await?
         .as_str()
         .unwrap_or("0")
@@ -347,7 +357,11 @@ pub async fn get_ens_quote(chain_id: u64, from: String, username: String) -> App
     // free, and the user would then pay for a registration the contract
     // rejects.
     let owner_raw = backend
-        .call("ens_ownerOf", json!([chain_id, owner_lookup_name(name)]))
+        .call_with_timeout(
+            "ens_ownerOf",
+            json!([chain_id, owner_lookup_name(name)]),
+            BACKEND_CALL_TIMEOUT,
+        )
         .await?;
     let owner = owner_raw.as_str().unwrap_or_default().to_string();
     let zero = "0x0000000000000000000000000000000000000000";
@@ -356,7 +370,11 @@ pub async fn get_ens_quote(chain_id: u64, from: String, username: String) -> App
     // Expiry is informational: failing to read it is not a reason to refuse the
     // price and availability.
     let expires_at = backend
-        .call("ens_expireAt", json!([chain_id, expire_lookup_name(name)]))
+        .call_with_timeout(
+            "ens_expireAt",
+            json!([chain_id, expire_lookup_name(name)]),
+            BACKEND_CALL_TIMEOUT,
+        )
         .await
         .ok()
         .and_then(|v| v.as_str().map(|s| s.to_string()))
@@ -370,7 +388,11 @@ pub async fn get_ens_quote(chain_id: u64, from: String, username: String) -> App
         let uuid = unique_uuid();
         if let Ok(params) = route_params(&uuid, chain_id, &from, name, &public_key, price)
             && let Ok(route) = backend
-                .call("wallet_getSuggestedRoutes", json!([params]))
+                .call_with_timeout(
+                    "wallet_getSuggestedRoutes",
+                    json!([params]),
+                    BACKEND_CALL_TIMEOUT,
+                )
                 .await
         {
             fee = route_fee(&route);
@@ -419,7 +441,7 @@ pub async fn register_ens_name(request: EnsRegisterRequest) -> AppResult<EnsRegi
     // The price comes from the contract, not the frontend: the registrar
     // decides the approve amount, and any other figure would be rejected.
     let price_hex = backend
-        .call("ens_price", json!([request.chain_id]))
+        .call_with_timeout("ens_price", json!([request.chain_id]), BACKEND_CALL_TIMEOUT)
         .await?
         .as_str()
         .unwrap_or("0")

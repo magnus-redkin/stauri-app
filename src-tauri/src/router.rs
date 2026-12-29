@@ -274,7 +274,11 @@ pub async fn execute_round(
     // 1. Route. First round only.
     if let Some(params) = params {
         let route = backend
-            .call("wallet_getSuggestedRoutes", json!([params]))
+            .call_with_timeout(
+                "wallet_getSuggestedRoutes",
+                json!([params]),
+                crate::ens::BACKEND_CALL_TIMEOUT,
+            )
             .await?;
         // Diagnostic: the route is public data — addresses, calldata, fees; no
         // secrets. Truncated because it can be large. This is what tells a
@@ -285,7 +289,11 @@ pub async fn execute_round(
 
     // 2. Build the transactions.
     backend
-        .call("wallet_buildTransactionsFromRoute", json!([uuid]))
+        .call_with_timeout(
+            "wallet_buildTransactionsFromRoute",
+            json!([uuid]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
+        )
         .await?;
 
     let built = wait_for_signal(rx, SIGNAL_ROUTER_TXS, uuid).await?;
@@ -301,7 +309,11 @@ pub async fn execute_round(
     let mut signatures = serde_json::Map::new();
     for hash in &hashes {
         let signature = backend
-            .call("wallet_signMessage", json!([hash, from, password]))
+            .call_with_timeout(
+                "wallet_signMessage",
+                json!([hash, from, password]),
+                crate::ens::BACKEND_CALL_TIMEOUT,
+            )
             .await?
             .as_str()
             .ok_or_else(|| AppError::backend("backend returned no signature"))?
@@ -315,9 +327,10 @@ pub async fn execute_round(
 
     // 4. Send.
     backend
-        .call(
+        .call_with_timeout(
             "wallet_sendRouterTransactionsWithSignatures",
             json!([{ "uuid": uuid, "signatures": signatures }]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
         )
         .await?;
 

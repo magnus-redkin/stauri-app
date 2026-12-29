@@ -10,7 +10,9 @@
 
 use serde_json::Value;
 
-use crate::core::error::AppResult;
+use std::time::Duration;
+
+use crate::core::error::{AppError, AppResult};
 use crate::core::inprocess;
 
 /// status-go, reached through the library loaded into this process.
@@ -35,6 +37,29 @@ impl Backend {
     /// [`crate::core::error::ErrorKind::Internal`] when the library cannot be loaded.
     pub async fn call(&self, method: &str, params: Value) -> AppResult<Value> {
         inprocess::call_rpc(method, params).await
+    }
+
+    /// Like [`Backend::call`], but gives up after `timeout`.
+    ///
+    /// The blocking C call itself cannot be cancelled: the worker thread keeps
+    /// running, but the caller gets an error instead of waiting forever.
+    ///
+    /// # Errors
+    /// As [`Backend::call`], plus [`crate::core::error::ErrorKind::Backend`] when
+    /// no answer arrives within `timeout`.
+    pub async fn call_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> AppResult<Value> {
+        match tokio::time::timeout(timeout, self.call(method, params)).await {
+            Ok(result) => result,
+            Err(_) => Err(AppError::backend(format!(
+                "{method}: the backend did not answer within {} s",
+                timeout.as_secs()
+            ))),
+        }
     }
 
     /// Subscribes to status-go signals.

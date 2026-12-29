@@ -468,6 +468,9 @@ pub async fn wait_for_receipt(chain_id: u64, tx_hash: &str) -> AppResult<TxOutco
             Ok(Some(outcome)) => return Ok(outcome),
             // Still pending: the transaction is known, no error to report yet.
             Ok(None) => {}
+            // No RPC forwarder means no receipt will ever come: fail at once
+            // instead of polling until the deadline.
+            Err(e) if e.kind == crate::core::error::ErrorKind::Config => return Err(e),
             Err(e) => last_error = Some(e.message),
         }
         if tokio::time::Instant::now() >= deadline {
@@ -783,9 +786,10 @@ async fn send_contract_call(
         "data": hex0x(data),
     });
     let built = backend
-        .call(
+        .call_with_timeout(
             "wallet_buildTransaction",
             serde_json::json!([chain_id, args.to_string()]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
         )
         .await?;
     let message = built
@@ -800,9 +804,10 @@ async fn send_contract_call(
 
     // 2. Sign.
     let signature = backend
-        .call(
+        .call_with_timeout(
             "wallet_signMessage",
             serde_json::json!([message, from, password]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
         )
         .await?
         .as_str()
@@ -812,7 +817,7 @@ async fn send_contract_call(
     // 3. Send. The signature goes without `0x`: status-go parses it with
     //    `hex.DecodeString`, which rejects the prefix.
     let sent = backend
-        .call(
+        .call_with_timeout(
             "wallet_sendTransactionWithSignature",
             serde_json::json!([
                 chain_id,
@@ -820,6 +825,7 @@ async fn send_contract_call(
                 tx_args.to_string(),
                 strip_hex_prefix(&signature)
             ]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
         )
         .await?;
     let hash = sent.as_str().unwrap_or_default().to_string();
@@ -1003,6 +1009,21 @@ mod tests {
         );
         assert!(parse_receipt(&serde_json::json!({"blockNumber": "0x1"})).is_err());
         assert!(parse_receipt(&serde_json::json!({"status": "0x2"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_receipt_wait_without_a_forwarder_fails_at_once() {
+        // No start / set_proxy in unit tests: the forwarder is not running.
+        let started = tokio::time::Instant::now();
+        let err = wait_for_receipt(CHAIN_MAINNET, "0xdead")
+            .await
+            .expect_err("no forwarder — no receipt");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "must not poll for 300 s without a forwarder, took {:?}",
+            started.elapsed()
+        );
+        assert!(err.message.contains("RPC-форвардер"), "{}", err.message);
     }
 
     /// Reference values from `cast keccak "stauri"` and

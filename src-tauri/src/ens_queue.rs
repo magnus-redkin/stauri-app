@@ -397,15 +397,20 @@ async fn run_stateofus(id: String, name: String, account: String, password: Stri
     // and repeating it over a bookkeeping failure would cost real money.
     let backend = Backend::new();
     if let Err(e) = backend
-        .call("ens_add", serde_json::json!([CHAIN, result.full_name]))
+        .call_with_timeout(
+            "ens_add",
+            serde_json::json!([CHAIN, result.full_name]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
+        )
         .await
     {
         tracing::warn!(name = %result.full_name, error = %e.message, "ens: name not recorded in the profile");
     }
     if let Err(e) = backend
-        .call(
+        .call_with_timeout(
             "wakuext_sendContactUpdates",
             serde_json::json!([result.full_name, "", "primary"]),
+            crate::ens::BACKEND_CALL_TIMEOUT,
         )
         .await
     {

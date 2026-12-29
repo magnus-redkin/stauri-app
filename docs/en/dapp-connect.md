@@ -222,6 +222,12 @@ set only after register is `Confirmed`, while `Reverted` and a timeout become `f
 with the reason. The commit secret is removed after a confirmed register. For
 `.stateofus.eth` the profile row and the contact update also follow a confirmed receipt.
 
+Every status-go call in the ENS path (`ens_*`, `wallet_*`, `settings_getSettings`,
+`accounts_getAccounts`) is bounded by a 60 s timeout (`Backend::call_with_timeout`), and
+forwarder reads by 20 s, so a request cannot hang forever: with a stuck backend or RPC it
+turns into `failed`. With no forwarder running the receipt wait fails at once instead of
+polling for 300 s.
+
 The quote reports `controller_ok`: when BaseRegistrar does not authorize the controller,
 `register()` reverts inside the contract for every client. The dialog shows it as a
 warning and the plugin blocks the button; it is nobody's wallet problem.
