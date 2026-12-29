@@ -686,6 +686,29 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
       fixed by this patch—it has a different mechanism; the patch targets
       `0.39.1`.
 
+    - **the `logos.dev` preset in `0.39.1` is stale too—patch `0003` and
+      the Basecamp acceptance (2026-12-29):** the keys of the
+      `delivery-0x.*.logos.dev.status.im` nodes in `991d9dff` are older
+      than the nightly `logos-delivery` (2026-12-22): `probe-rs` and Stauri
+      did not join `logos.dev` (no invitation arrived, `Unable to send
+      within retry time window`). The patch
+      `0003-logos-dev-preset-current-fleet.patch` carries over `mixnodes`,
+      `kadBootstrapNodes` and `entryNodes` from the nightly
+      `LogosDevConf`; after it `probe-rs roundtrip` on `logos.dev` passes,
+      and the Stauri ↔ Basecamp 0.4.2 acceptance (Basecamp with
+      `LOGOS_CHAT_DELIVERY_PRESET=logos.dev`, Stauri with
+      `STAURI_LOGOS_PRESET=logos.dev`) passes in both directions for a 1:1
+      (`16c06d9e…`: the Stauri message is visible in Basecamp and the
+      Basecamp reply reaches Stauri) and for a GroupV3 group (`cf70c29c…`:
+      Welcome in Basecamp about 2 minutes after creation, messages in both
+      directions); Basecamp replies on `logos.dev` go out on the first
+      attempt, no retries were needed. On a node send error the embedded
+      transport emits `DeliveryReport` with `delivery_info: None`, but
+      `logos-chat` silently ignores it—the app gets no send-failure event,
+      so an automatic resend in Stauri needs an upstream change in
+      `logos-chat` (ask for a send error/event); for now retries are manual
+      only (as in `probe_compat.py`).
+
 ### 7.2. `logos-delivery`—message delivery
 
 - **Repository:** *(not created)*

@@ -668,6 +668,29 @@ issue/PR в Logos с просьбой об edge-режиме для мобиль
       Проблема `0.41.0` (mix-окно, `TopicRecord`, окно ~1 с) этим патчем
       не решена — у неё другой механизм, патч относится к `0.39.1`.
 
+    - **preset `logos.dev` в `0.39.1` тоже устарел — патч `0003` и
+      приёмка с Basecamp (2026-12-29):** ключи узлов
+      `delivery-0x.*.logos.dev.status.im` в `991d9dff` старее ночного
+      `logos-delivery` (2026-12-22): `probe-rs` и Stauri не подключались
+      к `logos.dev` (приглашение не доходило, `Unable to send within
+      retry time window`). Патч
+      `0003-logos-dev-preset-current-fleet.patch` переносит `mixnodes`,
+      `kadBootstrapNodes` и `entryNodes` из ночного `LogosDevConf`;
+      после него `probe-rs roundtrip` на `logos.dev` проходит, а приёмка
+      Stauri ↔ Basecamp 0.4.2 (Basecamp с
+      `LOGOS_CHAT_DELIVERY_PRESET=logos.dev`, Stauri с
+      `STAURI_LOGOS_PRESET=logos.dev`) проходит в обе стороны и для 1:1
+      (`16c06d9e…`: сообщение Stauri видно в Basecamp, ответ Basecamp
+      доходит до Stauri), и для группы GroupV3 (`cf70c29c…`: Welcome в
+      Basecamp через ~2 мин после создания, сообщения в обе стороны);
+      ответы Basecamp на `logos.dev` уходят с первой попытки, повторы не
+      понадобились. Встроенный транспорт при ошибке узла шлёт
+      `DeliveryReport` с `delivery_info: None`, но `logos-chat` его молча
+      проглатывает — события о неудачной отправке приложению нет, поэтому
+      автоматический повтор в Stauri возможен только после доработки
+      `logos-chat` (просить событие/ошибку отправки в upstream); пока
+      повторы — только ручные (как в `probe_compat.py`).
+
 ### 7.2. `logos-delivery` — доставка сообщений
 
 - **Репозиторий:** *(не создан)*

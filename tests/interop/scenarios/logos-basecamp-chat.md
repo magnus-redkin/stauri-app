@@ -120,6 +120,24 @@ Observed steps and results:
   merged, Basecamp logs `Process V3 WelcomeMessage` and shows
   `Group <name>, 1 unread`; the next Stauri message appears in the group.
   The Basecamp reply hits the same outbound `NotPropagated` as for 1:1.
+- `logos.dev` run (2026-12-29, after patch
+  `0003-logos-dev-preset-current-fleet.patch` in `stauri-logos-chat`):
+  Basecamp accepts the preset through `LOGOS_CHAT_DELIVERY_PRESET=logos.dev`
+  (its `chat_ui_backend` passes it to `chat_module` as `delivery_preset`;
+  default `logos.test`), Stauri uses `STAURI_LOGOS_PRESET=logos.dev`. Requires
+  the `trace`/`edge` `liblogosdelivery` rebuilt with patch `0003`: without it
+  the 0.39.1 `logos.dev` preset names old peer ids and mixed keys, and neither
+  the embedded client nor `probe-rs` joins the network. With it, a fresh pair
+  of profiles passed in both directions: 1:1 (`16c06d9e…`, Stauri → Basecamp
+  visible in the Basecamp tree, Basecamp reply in Stauri's `app.db` and OCR)
+  and a GroupV3 group with the Basecamp address as a member (`cf70c29c…`:
+  `Process V3 WelcomeMessage` in Basecamp about 2 min after creation, messages
+  in both directions). Basecamp replies went out on the first attempt on
+  `logos.dev`; no send retries were needed. Send failures are invisible to
+  the app: the embedded transport emits a `DeliveryReport` with
+  `delivery_info: None` on a node send error and `logos-chat` ignores it, so
+  automatic resends need an upstream event; retries in a run remain manual
+  (fresh text per attempt, as in `probe_compat.py`).
 - Basecamp restart caveats: `chat_ui_backend` sometimes fails with
   `chat_module: call to 'chat_module' rejected: token not recognized`;
   an existing profile's RLN wallet does not finish syncing within the delivery

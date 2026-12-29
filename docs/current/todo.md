@@ -122,10 +122,26 @@
         старого профиля не успевает синхронизироваться за окно старта delivery
         (`rln_lez_module … get_registry_bounds`), помогает сброс
         `module_data/rln_lez_module`; беседа после перезапуска помечается
-        «from a previous session». Дальше — правки/удаление сообщений Status
-        через доменные команды, транспорт Notes в Logos; для обратного
-        направления на logos.test нужны повторы отправки (как в
-        `stauri-logos-chat` README) или проверка на logos.dev.
+        «from a previous session». Сделано (2026-12-29): preset `logos.dev` в
+        `logos-delivery` 0.39.1 тоже устарел (как `logos.test` до `0001`);
+        в `stauri-logos-chat` добавлен патч
+        `0003-logos-dev-preset-current-fleet.patch` (актуальные `mixnodes`,
+        `kadBootstrapNodes`, `entryNodes` из ночного `logos-delivery`,
+        2026-12-22), `trace`-библиотека пересобрана, `probe-rs roundtrip`
+        на `logos.dev` проходит. Приёмка на `logos.dev` (Basecamp 0.4.2 с
+        `LOGOS_CHAT_DELIVERY_PRESET=logos.dev`, Stauri с
+        `STAURI_LOGOS_PRESET=logos.dev`, изолированные профили) пройдена в
+        обе стороны: 1:1 `16c06d9e…` — Stauri → Basecamp видно в окне
+        Basecamp, ответ Basecamp → Stauri дошёл (`app.db` direction=1,
+        OCR); группа GroupV3 `cf70c29c…` — Welcome в Basecamp через ~2 мин,
+        сообщения в обе стороны видны (OCR Stauri). Повторы отправки не
+        понадобились. Ограничение: встроенный транспорт шлёт
+        `DeliveryReport` с `delivery_info: None` при ошибке узла, но
+        `logos-chat` его игнорирует — события о неудачной отправке
+        приложению нет, поэтому автоматический повтор в Stauri требует
+        доработки `logos-chat` (просить событие/ошибку отправки в
+        upstream); пока только ручные повторы. Дальше — правки/удаление
+        сообщений Status через доменные команды, транспорт Notes в Logos.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,
