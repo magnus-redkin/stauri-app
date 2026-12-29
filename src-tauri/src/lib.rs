@@ -81,6 +81,7 @@ mod opener;
 mod profile;
 mod providers;
 mod router;
+mod session;
 mod swap;
 mod sysproxy;
 mod transfer;
@@ -156,6 +157,23 @@ pub fn run() {
                 };
                 if payload.is_null() {
                     return;
+                }
+                // The active profile is known to Rust from the login signal; the
+                // notes store is keyed by it. A failed login carries an error and
+                // no settings to take the key uid from.
+                if payload.get("type").and_then(|v| v.as_str()) == Some("node.login") {
+                    let event = payload.get("event");
+                    let failed = event
+                        .and_then(|e| e.get("error"))
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|e| !e.is_empty());
+                    let key_uid = event
+                        .and_then(|e| e.get("settings"))
+                        .and_then(|s| s.get("key-uid"))
+                        .and_then(|v| v.as_str());
+                    if !failed && let Some(key_uid) = key_uid {
+                        session::login(key_uid);
+                    }
                 }
                 if let Err(e) = handle.emit("status-signal", payload) {
                     tracing::warn!(error = %e, "cannot emit status signal");

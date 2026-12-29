@@ -18,8 +18,8 @@
 //! converges to the same state whatever order the records arrive in.
 //!
 //! Delivery is at-least-once. A record that should travel is first written to
-//! the outbox (`<data>/notes/outbox.json`) and leaves it only once the channel
-//! accepted it. A failed send is therefore not lost: the next write, the next
+//! the outbox (`<data>/notes/<network>/<keyUid>/outbox.json`) and leaves it only
+//! once the channel accepted it. A failed send is therefore not lost: the next write, the next
 //! pull or the next open of the plugin retries it. The channel may see a record
 //! twice, which the merge rule absorbs.
 
@@ -145,10 +145,14 @@ pub fn merge(records: &[NoteRecord]) -> Vec<Note> {
     notes
 }
 
-/// The local log: `<data>/notes/log.json`, plus the outbox and the installation id.
+/// The local log: `<data>/notes/<network>/<keyUid>/log.json`, plus the outbox
+/// and the installation id.
 #[derive(Debug, Clone)]
 pub struct Store {
     dir: PathBuf,
+    /// The profile the store was opened for; `None` for a store rooted at an
+    /// explicit directory in tests.
+    owner: Option<crate::session::Session>,
 }
 
 /// Serialises every read-modify-write of the log and the outbox.
@@ -164,25 +168,64 @@ fn store_lock() -> std::sync::MutexGuard<'static, ()> {
     STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Directory of one profile's notes store under `base`.
+///
+/// Keyed by `(network, keyUid)`: profiles and networks never share a log, an
+/// outbox or a sync state. The old shared `<data>/notes` directory is left
+/// where it is and is not read by anyone.
+fn store_dir(base: &Path, session: &crate::session::Session) -> AppResult<PathBuf> {
+    fn component(value: &str) -> Option<&str> {
+        let ok = !value.is_empty()
+            && value != "."
+            && value != ".."
+            && !value.contains(['/', '\\'])
+            && !value.contains('\0');
+        ok.then_some(value)
+    }
+    let network = component(&session.network)
+        .ok_or_else(|| AppError::config("notes: unsafe network name"))?;
+    let key_uid =
+        component(&session.key_uid).ok_or_else(|| AppError::config("notes: unsafe key uid"))?;
+    Ok(base.join("notes").join(network).join(key_uid))
+}
+
 impl Store {
-    /// Opens the store in the application data directory.
+    /// Opens the store of the signed-in profile.
     ///
     /// # Errors
-    /// `Config` when no data directory is known.
+    /// `Config` when no profile is signed in or no data directory is known;
+    /// `Io` when the directory cannot be created.
     pub fn open() -> AppResult<Store> {
+        let session = crate::session::current()
+            .ok_or_else(|| AppError::config("notes: no signed-in profile"))?;
         let base =
             appdirs::data_dir().ok_or_else(|| AppError::config("no application data directory"))?;
-        let dir = base.join("notes");
+        let dir = store_dir(&base, &session)?;
         std::fs::create_dir_all(&dir)
             .map_err(|e| AppError::io(format!("{}: {e}", dir.display())))?;
-        Ok(Store { dir })
+        Ok(Store {
+            dir,
+            owner: Some(session),
+        })
+    }
+
+    /// Whether the store still belongs to the signed-in profile.
+    ///
+    /// A plugin instance or a background task may outlive the session it was
+    /// opened in; such a store must not be read or written. Test stores created
+    /// with [`Store::at`] have no owner and always belong.
+    pub fn is_current(&self) -> bool {
+        match &self.owner {
+            None => true,
+            Some(owner) => crate::session::current().as_ref() == Some(owner),
+        }
     }
 
     /// Store rooted at an explicit directory; used by tests.
     #[cfg(test)]
     pub fn at(dir: impl Into<PathBuf>) -> Store {
         let dir = dir.into();
-        Store { dir }
+        Store { dir, owner: None }
     }
 
     fn log_path(&self) -> PathBuf {
@@ -437,6 +480,35 @@ mod tests {
             tags: Vec::new(),
             color: String::new(),
         }
+    }
+
+    #[test]
+    fn the_store_is_keyed_by_network_and_key_uid() {
+        let base = Path::new("/data");
+        let a = crate::session::Session {
+            network: "mainnet".into(),
+            key_uid: "0xaaa".into(),
+        };
+        let b = crate::session::Session {
+            network: "sepolia".into(),
+            key_uid: "0xaaa".into(),
+        };
+        let c = crate::session::Session {
+            network: "mainnet".into(),
+            key_uid: "0xbbb".into(),
+        };
+        let dir_a = store_dir(base, &a).unwrap();
+        assert_eq!(dir_a, base.join("notes").join("mainnet").join("0xaaa"));
+        assert_ne!(dir_a, store_dir(base, &b).unwrap());
+        assert_ne!(dir_a, store_dir(base, &c).unwrap());
+        let bad = crate::session::Session {
+            network: "mainnet".into(),
+            key_uid: "../mainnet".into(),
+        };
+        assert!(
+            store_dir(base, &bad).is_err(),
+            "a path in the key uid is refused"
+        );
     }
 
     #[test]

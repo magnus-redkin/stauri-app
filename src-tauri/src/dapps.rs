@@ -1250,6 +1250,9 @@ fn notes_dispatch(state: &HostState, op: &str, payload: &str) -> Result<String, 
         ));
     }
     let store = state.notes.as_ref().ok_or("notes: store is unavailable")?;
+    if !store.is_current() {
+        return Err("notes: the store belongs to another profile; reopen the dApp".into());
+    }
     match op {
         "list" => {
             let notes = store.notes().map_err(|e| e.message)?;
@@ -1613,6 +1616,9 @@ fn note_export_call(state: &HostState, input: &str) -> Result<String, String> {
         .notes
         .as_ref()
         .ok_or("note_export: store is unavailable")?;
+    if !store.is_current() {
+        return Err("note_export: the store belongs to another profile".into());
+    }
     let mut dialog = app.dialog().file().set_file_name(name);
     if let Ok(Some(last)) = store.export_dir() {
         dialog = dialog.set_directory(last);

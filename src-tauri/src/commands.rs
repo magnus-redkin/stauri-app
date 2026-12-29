@@ -33,6 +33,7 @@ pub async fn start_backend(
         Some(net) => crate::config::config_for_network(net)?,
         None => crate::config::load_config(),
     };
+    crate::session::set_network(&config.network_name());
 
     // One profile directory per network: mainnet and testnet must never share
     // accounts or databases.
@@ -71,6 +72,7 @@ pub async fn stop_backend() -> AppResult<String> {
     tokio::task::spawn_blocking(move || backend.logout())
         .await
         .map_err(|e| crate::core::error::AppError::internal(format!("logout panicked: {e}")))??;
+    crate::session::logout();
     Ok("Backend stopped".to_string())
 }
 
@@ -259,6 +261,7 @@ fn switch_network_blocking(network: &str) -> AppResult<SwitchNetworkResponse> {
     // Nothing may stay logged in while the account database is swapped: a session holds
     // the old profile's keys and its node is bound to the old data directory.
     backend.logout()?;
+    crate::session::logout();
     backend.close_accounts()?;
 
     let reply = backend.direct("InitializeApplication", &initialize_request(&dir))?;
@@ -276,6 +279,7 @@ fn switch_network_blocking(network: &str) -> AppResult<SwitchNetworkResponse> {
         .cloned()
         .unwrap_or_default();
 
+    crate::session::set_network(&config.network_name());
     tracing::info!(
         network = config.network_name(),
         dir = %dir.display(),
@@ -392,6 +396,9 @@ pub fn status_call(endpoint: String, body: String) -> crate::core::error::AppRes
     }
     crate::core::trace::line(&format!("call {endpoint} body={}b", body.len()));
     let res = crate::core::inprocess::backend()?.direct(&endpoint, &body);
+    if res.is_ok() {
+        update_session_from_call(&endpoint, &body);
+    }
     match &res {
         Ok(text) => {
             // Debug trace only (see `core::trace`): release builds do not log
@@ -408,6 +415,37 @@ pub fn status_call(endpoint: String, body: String) -> crate::core::error::AppRes
         Err(e) => crate::core::trace::line(&format!("err {endpoint} {e}")),
     }
     res
+}
+
+/// Keeps [`crate::session`] in step with account calls made through `status_call`.
+///
+/// `LoginAccount` names the profile in its request; `CreateAccountAndLogin` and
+/// `RestoreAccountAndLogin` leave the key uid to the `node.login` signal, so an
+/// open session of the previous profile is dropped here first.
+fn update_session_from_call(endpoint: &str, body: &str) {
+    let parse = || -> Option<serde_json::Value> { serde_json::from_str(body).ok() };
+    match endpoint {
+        "LoginAccount" => {
+            if let Some(key_uid) =
+                parse().and_then(|v| v.get("keyUid").and_then(|k| k.as_str()).map(str::to_string))
+            {
+                crate::session::login(&key_uid);
+            }
+        }
+        "Logout" | "CreateAccountAndLogin" | "RestoreAccountAndLogin" => {
+            crate::session::logout();
+        }
+        "DeleteMultiaccount" => {
+            let deleted =
+                parse().and_then(|v| v.get("keyUID").and_then(|k| k.as_str()).map(str::to_string));
+            if let (Some(deleted), Some(current)) = (deleted, crate::session::current())
+                && current.key_uid == deleted
+            {
+                crate::session::logout();
+            }
+        }
+        _ => {}
+    }
 }
 
 /// One JSON-RPC call to status-go.

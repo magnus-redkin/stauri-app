@@ -263,9 +263,19 @@ pub(crate) async fn flush_store(store: &Store) -> AppResult<usize> {
     let topic = topic_for(&key);
     let (community, chat) = resolved_transport(&key, &topic).await?;
 
+    // The outbox belongs to the profile that was signed in when the store was
+    // opened. If the session changes mid-flush, the remaining records must not
+    // travel through the new profile's transport: they stay queued for the next
+    // sign-in of their owner (at-least-once; the merge rule makes a repeat
+    // harmless).
+    let epoch = crate::session::epoch();
     let mut sent = Vec::new();
     let mut failure = None;
     for record in pending {
+        if crate::session::epoch() != epoch {
+            failure = Some(AppError::config("notes: session changed during flush"));
+            break;
+        }
         match send_record(&chat, &community, &record).await {
             Ok(()) => sent.push(record),
             Err(e) => {
@@ -299,11 +309,17 @@ pub async fn flush() -> AppResult<usize> {
 /// # Errors
 /// `Backend` when the messenger is not running, `Io` when the log cannot be written.
 pub async fn pull(store: &Store) -> AppResult<SyncReport> {
+    let epoch = crate::session::epoch();
     let key = public_key().await?;
     let topic = topic_for(&key);
     let (community, chat) = resolved_transport(&key, &topic).await?;
     fetch_history(&chat);
     let messages = chat_messages(&chat).await?;
+    if crate::session::epoch() != epoch || !store.is_current() {
+        // The history was read for a profile that is no longer signed in; its
+        // records must not land in another profile's log.
+        return Err(AppError::config("notes: session changed during pull"));
+    }
 
     let known: std::collections::HashSet<(String, u64, String)> = store
         .records()?

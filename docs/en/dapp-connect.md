@@ -151,8 +151,9 @@ Records with an unknown version or an unknown `op` are ignored rather than
 "applied just in case". A deleted note stays in the log as a tombstone and cannot
 be brought back by an older record.
 
-Storage: `<data>/notes/log.json`, `<data>/notes/outbox.json` (records not yet
-accepted by the channel) and `device`, the installation id.
+Storage: `<data>/notes/<network>/<keyUid>/log.json`, `…/outbox.json` (records not
+yet accepted by the channel) and `device`, the installation id. Every profile and
+network has its own directory; the old shared `<data>/notes` is not read.
 
 Transport: a personal public chat whose topic is `sha256(public key)`, one pointer
 message `notes-community:0x…` in it, and the records themselves in that community's
