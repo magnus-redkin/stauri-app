@@ -8423,12 +8423,15 @@ dependencies = [
 name = "tauri-app"
 version = "0.5.9"
 dependencies = [
+ "account",
+ "account-log",
  "aes-gcm",
  "android_logger",
  "argon2",
  "base64 0.22.1",
  "brotli-decompressor",
  "bs58",
+ "components",
  "dirs 5.0.1",
  "dotenv",
  "extism",

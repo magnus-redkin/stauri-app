@@ -17,9 +17,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use logos_account::{Account, AccountAddr, AccountProvider, ChatRead, ChatWrite};
+use logos_account_log::Ed25519SigningKey;
 use logos_chat::{
-    ConversationClass, DbKey, Event, GroupMetadata, LogosChatClient, LogosConfig, P2pConfig, open,
+    ConversationClass, DbKey, Event, GroupMetadata, Installation, LogosChatClient, LogosConfig,
+    P2pConfig, PendingInstallation, REGISTRY_ENDPOINT, SqliteStore, StorageConfig, open,
 };
+use logos_components::HttpAuthClient;
 use message_store::{Direction, Message as StoredMsg, StoredMessage};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -272,6 +276,115 @@ fn take_open() {
     }
 }
 
+/// Seed of the Logos account key, derived from the profile's seed phrase.
+///
+/// The account is the Logos identity of the profile: its address is the same on
+/// every device the profile is opened on, unlike the per-installation signing
+/// key that stays in each device's `chat.db`. The phrase is the same root the
+/// Status key comes from, with a domain of its own so the two keys cannot be
+/// confused.
+pub fn derive_account_seed(words: &[String]) -> Zeroizing<[u8; DB_KEY_LEN]> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"stauri-logos-account-v1|");
+    hasher.update(words.join(" ").as_bytes());
+    let digest = hasher.finalize();
+    let mut seed = Zeroizing::new([0u8; DB_KEY_LEN]);
+    seed.copy_from_slice(&digest);
+    seed
+}
+
+/// Ensures `chat.db` holds an installation endorsed by the profile's Logos
+/// account (`account_key`, address `account_addr`), creating and endorsing a
+/// fresh one when the store has none.
+///
+/// An installation left from the old per-device random account is dropped: its
+/// MLS state belongs to an identity nobody can reach any more. The endorsement
+/// is published to the account log before the installation is stored, so a
+/// failed publish leaves nothing behind and the next open tries again.
+///
+/// # Errors
+/// `Backend` when the account log cannot be published or the store cannot be
+/// written; `Io` when the old `chat.db` cannot be removed.
+fn ensure_profile_installation(
+    db_path: &str,
+    db_key: &DbKey,
+    account_key: &Ed25519SigningKey,
+    account_addr: &AccountAddr,
+) -> AppResult<()> {
+    let open_store = || {
+        SqliteStore::new(StorageConfig::EncryptedWithKey {
+            path: db_path.to_string(),
+            key: db_key.clone(),
+        })
+        .map_err(|e| AppError::backend(format!("logos chat.db: {e}")))
+    };
+    let mut store = open_store()?;
+    if let Some(installation) = Installation::load(&store)
+        .map_err(|e| AppError::backend(format!("logos installation: {e}")))?
+    {
+        if installation.account() == account_addr {
+            return Ok(());
+        }
+        // The old per-device identity: a new account address cannot take over
+        // its store, so the database starts over (app.db with the history stays).
+        drop(store);
+        for suffix in ["", "-wal", "-shm"] {
+            let path = format!("{db_path}{suffix}");
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(AppError::io(format!("{path}: {e}")));
+            }
+        }
+        tracing::info!("logos: old per-device identity replaced by the profile account");
+        store = open_store()?;
+    }
+
+    let pending = PendingInstallation::generate();
+    let signer = logos_account_log::Ed25519VerifyingKey::from_canonical_slice(
+        &pending.endorsement_request(),
+    )
+    .map_err(|e| AppError::internal(format!("logos installation key: {e}")))?;
+    // Another device may have appended to the same account log: re-read and
+    // retry when the publish loses that race.
+    let mut last_error = String::new();
+    let mut published = false;
+    for attempt in 0..3 {
+        let mut account =
+            Account::from_signing_key(account_key.clone(), HttpAuthClient::new(REGISTRY_ENDPOINT));
+        match account.update().endorse_chat_signer(&signer).publish() {
+            Ok(_) => {
+                published = true;
+                break;
+            }
+            Err(e) => {
+                last_error = e.to_string();
+                // Already endorsed: a retry after a publish whose answer was lost.
+                let auth = HttpAuthClient::new(REGISTRY_ENDPOINT);
+                if let Ok(Some(log)) = auth.fetch(account_addr)
+                    && let Ok(log) = log.verify(account_addr)
+                    && log.chat_signers().contains(&signer)
+                {
+                    published = true;
+                    break;
+                }
+                tracing::warn!(attempt, error = %last_error, "logos: account log publish failed");
+                std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1)));
+            }
+        }
+    }
+    if !published {
+        return Err(AppError::backend(format!(
+            "logos: cannot endorse the installation in the account log: {last_error}"
+        )));
+    }
+    let installation = pending.complete(account_addr.clone());
+    installation
+        .save(&mut store)
+        .map_err(|e| AppError::backend(format!("logos installation save: {e}")))?;
+    Ok(())
+}
+
 /// Opens the Logos client of the signed-in profile.
 ///
 /// Idempotent for the same profile. An open client of another profile is closed
@@ -279,11 +392,18 @@ fn take_open() {
 /// working directory, so the directory is switched to the profile directory
 /// while the client is open and restored by [`close_blocking`].
 ///
+/// `account_seed` is the 32-byte seed of the profile's Logos account key (see
+/// [`derive_account_seed`]): every device of the profile opens with the same
+/// account address, each with an installation of its own.
+///
 /// # Errors
 /// `Config` when no profile is signed in or the password is empty; `Io` when the
 /// directories cannot be created or the working directory cannot be changed;
 /// `Backend` when logos-chat cannot open the database or start the node.
-pub fn open_blocking(password: String) -> AppResult<LogosInfo> {
+pub fn open_blocking(
+    password: String,
+    account_seed: Zeroizing<[u8; DB_KEY_LEN]>,
+) -> AppResult<LogosInfo> {
     if password.is_empty() {
         return Err(AppError::config("password is required"));
     }
@@ -322,7 +442,14 @@ pub fn open_blocking(password: String) -> AppResult<LogosInfo> {
         log_level,
         ..Default::default()
     };
-    let mut config = LogosConfig::new(db_path, DbKey::from_encryption_key(*key));
+    let db_key = DbKey::from_encryption_key(*key);
+    let account_key = Ed25519SigningKey::from_seed(&account_seed);
+    let account_addr = AccountAddr::from(&account_key.verifying_key());
+    if let Err(e) = ensure_profile_installation(&db_path, &db_key, &account_key, &account_addr) {
+        let _ = std::env::set_current_dir(&previous_cwd);
+        return Err(e);
+    }
+    let mut config = LogosConfig::new(db_path, db_key);
     config.set_p2p_config(p2p);
     let (client, events) = match open(config) {
         Ok(pair) => pair,
@@ -566,28 +693,6 @@ pub fn group_description_blocking(channel_id: &str) -> AppResult<Option<String>>
         .map_err(|e| AppError::io(format!("logos app.db: {e}")))
 }
 
-/// Members (account addresses) of a Logos group.
-///
-/// # Errors
-/// `Config` when the client is closed; `Internal` when a lock is poisoned;
-/// `Backend` when the client refuses the query.
-pub fn group_members_blocking(channel_id: &str) -> AppResult<Vec<String>> {
-    let guard = state();
-    let open = require_open(&guard)?;
-    let client = open
-        .client
-        .lock()
-        .map_err(|_| AppError::internal("logos client lock poisoned"))?;
-    let mut members: Vec<String> = client
-        .participants(channel_id)
-        .map_err(|e| AppError::backend(format!("logos participants: {e}")))?
-        .into_iter()
-        .map(|account| account.to_string())
-        .collect();
-    members.sort();
-    Ok(members)
-}
-
 fn require_open(guard: &Option<Open>) -> AppResult<&Open> {
     guard
         .as_ref()
@@ -663,6 +768,84 @@ pub fn create_direct_blocking(peer: String) -> AppResult<Channel> {
     drop(client);
     emit_changed("created", &id);
     Ok(channel)
+}
+
+/// Creates a group (a channel) with `name` and `description` whose participants
+/// are every installation of the given accounts, and returns it as a channel.
+/// An empty list creates a group with only this installation.
+///
+/// # Errors
+/// `Config` for an empty name or a closed client; `Backend` when logos-chat
+/// refuses the creation or cannot resolve an account.
+pub fn create_group_for_accounts_blocking(
+    name: String,
+    description: String,
+    accounts: Vec<String>,
+) -> AppResult<Channel> {
+    if name.trim().is_empty() {
+        return Err(AppError::config("name is required"));
+    }
+    let guard = state();
+    let open = require_open(&guard)?;
+    let mut client = open
+        .client
+        .lock()
+        .map_err(|_| AppError::internal("logos client lock poisoned"))?;
+    let refs: Vec<&str> = accounts.iter().map(String::as_str).collect();
+    let id = client
+        .create_group_conversation(&refs, GroupMetadata::new(name, description))
+        .map_err(|e| AppError::backend(format!("logos group: {e}")))?;
+    let store = open
+        .store
+        .lock()
+        .map_err(|_| AppError::internal("logos store lock poisoned"))?;
+    let convo = refresh_conversation(&client, &store, &open.classes, &id, Some("group"));
+    let channel = channel_from_conversation(&client, &convo);
+    drop(store);
+    drop(client);
+    emit_changed("created", &id);
+    Ok(channel)
+}
+
+/// Adds every installation of `accounts` that is not a member of the group yet.
+/// Returns whether a member was added.
+///
+/// # Errors
+/// `Config` for a closed client; `Backend` when logos-chat refuses the add.
+pub fn add_accounts_to_group_blocking(
+    channel_id: String,
+    accounts: Vec<String>,
+) -> AppResult<bool> {
+    let guard = state();
+    let open = require_open(&guard)?;
+    let mut client = open
+        .client
+        .lock()
+        .map_err(|_| AppError::internal("logos client lock poisoned"))?;
+    let wanted = client
+        .participants(&channel_id)
+        .map_err(|e| AppError::backend(format!("logos participants: {e}")))?;
+    let pending: Vec<String> = accounts
+        .into_iter()
+        .filter(|account| {
+            account
+                .parse::<logos_account::AccountAddr>()
+                .is_ok_and(|addr| !wanted.contains(&addr))
+        })
+        .collect();
+    if pending.is_empty() {
+        return Ok(false);
+    }
+    let refs: Vec<&str> = pending.iter().map(String::as_str).collect();
+    client
+        .add_group_participants(&channel_id, &refs)
+        .map_err(|e| AppError::backend(format!("logos add members: {e}")))?;
+    let store = open
+        .store
+        .lock()
+        .map_err(|_| AppError::internal("logos store lock poisoned"))?;
+    let _ = refresh_conversation(&client, &store, &open.classes, &channel_id, None);
+    Ok(true)
 }
 
 /// Creates a group (a channel) with `name` and `description`, only this
@@ -758,6 +941,24 @@ mod tests {
             db_key_salt("mainnet", "0xkey1"),
             db_key_salt("sepolia", "0xkey1")
         );
+    }
+
+    #[test]
+    fn the_account_seed_is_derived_from_the_words_and_nothing_else() {
+        let words: Vec<String> = "one two three".split(' ').map(str::to_owned).collect();
+        let a = derive_account_seed(&words);
+        let b = derive_account_seed(&words);
+        assert_eq!(
+            *a, *b,
+            "the same phrase gives the same Logos account on every device"
+        );
+        assert_eq!(a.len(), DB_KEY_LEN);
+        let other = derive_account_seed(&["one".to_owned(), "two".to_owned(), "four".to_owned()]);
+        assert_ne!(*a, *other);
+        // The domain separates the Logos account key from the Status key derived
+        // from the same phrase.
+        let status_like = Sha256::digest(b"one two three");
+        assert_ne!(&a[..], &status_like[..]);
     }
 
     #[test]

@@ -234,7 +234,6 @@ pub fn run() {
             notes_sync::notes_remove,
             notes_sync::notes_refresh,
             notes_sync::notes_transport_command,
-            notes_sync::notes_logos_add_device,
             ens_queue::ens_requests,
             ens_queue::ens_request_status,
             ens_queue::ens_confirm_request,

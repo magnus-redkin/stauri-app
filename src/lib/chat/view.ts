@@ -33,6 +33,19 @@ export function channelTitle(channel: DomainChannel, ownAddress?: string): strin
   return 'Group';
 }
 
+/**
+ * Peer account of a Logos direct channel: the member that is not us.
+ *
+ * @param channel - Direct channel from the domain layer.
+ * @param ownAddress - Our Logos address, when known.
+ * @returns The peer address, or `undefined` when it cannot be told apart.
+ */
+export function directPeer(channel: DomainChannel, ownAddress?: string): string | undefined {
+  if (channel.kind !== 'direct') return undefined;
+  if (ownAddress) return channel.members.find((m) => m !== ownAddress);
+  return channel.members.length === 1 ? channel.members[0] : undefined;
+}
+
 /** A Logos channel as a list row. */
 export function channelToChatItem(channel: DomainChannel, ownAddress?: string): ChatItem {
   return {
@@ -46,6 +59,7 @@ export function channelToChatItem(channel: DomainChannel, ownAddress?: string): 
     unreadCount: channel.unread_count || 0,
     canPost: channel.live && !channel.history_only,
     backend: channel.backend,
+    address: directPeer(channel, ownAddress),
   };
 }
 

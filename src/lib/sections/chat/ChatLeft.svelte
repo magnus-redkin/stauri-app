@@ -59,6 +59,11 @@
      * not see the difference; the feed picks the adapter by this field.
      */
     backend?: 'status' | 'logos';
+    /**
+     * Peer address of a Logos direct conversation (64 hex digits). Status direct
+     * chats use `id` as the peer key, so they carry no address.
+     */
+    address?: string;
   };
 
   /** Chats by activity date, newest first. A copy, so the store is not mutated. */

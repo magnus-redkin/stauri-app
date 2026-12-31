@@ -72,4 +72,32 @@ describe('roster', () => {
     expect(clipMessage('short one')).toBe('short one');
     expect(clipMessage(undefined)).toBe('');
   });
+
+  it('добавляет Logos-корреспондентов в общий список контактов', () => {
+    contactsState.items = [MUTUAL];
+    chatsState.items = [
+      {
+        id: 'convo-1',
+        name: '0x1234…abcd',
+        type: 'direct',
+        backend: 'logos',
+        address: '0x1234567890abcdef',
+        lastMessage: 'hi',
+      } as any,
+      { id: 'group-1', name: 'Team', type: 'channel', backend: 'logos' } as any,
+    ];
+
+    const rows = rosterEntries();
+    const logos = rows.find((r) => r.backend === 'logos')!;
+
+    // Sorted by name like every other row: "0x…" sorts before "alice".
+    expect(rows.filter((r) => r.kind === 'contact').map((r) => r.name)).toEqual([
+      '0x1234…abcd',
+      'alice',
+    ]);
+    expect(logos.chatId).toBe('convo-1');
+    expect(logos.address).toBe('0x1234567890abcdef');
+    expect(secondLine(logos, 'brief')).toBe('0x12345678…');
+    expect(secondLine(logos, 'full')).toBe('hi');
+  });
 });

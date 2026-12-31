@@ -1,18 +1,15 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import NotesLeft from './NotesLeft.svelte';
 import { notesState, NEW_NOTE } from '$lib/stores/notesStore.svelte';
-import { refreshLogosStatus } from '$lib/logos/client';
-import { notesLogosAddDevice } from '$lib/notes/api';
+import { contactsState } from '$lib/stores/contactsStore.svelte';
+import { chatsState } from '$lib/stores/chatsStore.svelte';
 
-vi.mock('$lib/logos/client', () => ({
-  refreshLogosStatus: vi.fn(),
+const sendMessage = vi.fn();
+vi.mock('$lib/chat/api', () => ({
+  sendMessage: (...args: unknown[]) => sendMessage(...args),
 }));
-vi.mock('$lib/notes/api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('$lib/notes/api')>();
-  return { ...actual, notesLogosAddDevice: vi.fn() };
-});
 
 describe('NotesLeft', () => {
   beforeEach(() => {
@@ -40,6 +37,18 @@ describe('NotesLeft', () => {
     notesState.selectedId = '';
     notesState.loading = false;
     notesState.loaded = true;
+    notesState.error = '';
+    contactsState.items = [
+      {
+        id: '0xaaaa',
+        alias: 'alice',
+        contactRequestLocalState: 2,
+        contactRequestRemoteState: 3,
+      },
+    ];
+    chatsState.items = [];
+    sendMessage.mockReset();
+    sendMessage.mockResolvedValue({ id: 'm1' });
   });
 
   it('показывает живые заметки и скрывает надгробия', () => {
@@ -59,34 +68,6 @@ describe('NotesLeft', () => {
     expect(screen.getByText('No notes yet')).toBeInTheDocument();
   });
 
-  it('панель устройств: адрес этого устройства и добавление другого', async () => {
-    vi.mocked(refreshLogosStatus).mockResolvedValue({
-      address: 'ab'.repeat(32),
-      installation: 'inst',
-      preset: 'logos.test',
-      profile_dir: '/tmp',
-    });
-    vi.mocked(notesLogosAddDevice).mockResolvedValue(undefined);
-    render(NotesLeft, { props: {} });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
-    expect(await screen.findByText('ab'.repeat(32))).toBeInTheDocument();
-
-    const field = screen.getByLabelText('Other device Logos address');
-    await fireEvent.input(field, { target: { value: 'cd'.repeat(32) } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-    await vi.waitFor(() => expect(notesLogosAddDevice).toHaveBeenCalledWith('cd'.repeat(32)));
-    expect(await screen.findByText('Device added')).toBeInTheDocument();
-  });
-
-  it('без открытого клиента Logos панель устройств это сообщает', async () => {
-    vi.mocked(refreshLogosStatus).mockResolvedValue(null);
-    render(NotesLeft, { props: {} });
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
-    expect(await screen.findByText('The Logos client is not open')).toBeInTheDocument();
-  });
-
   it('выбирает заметку и открывает черновик новой', async () => {
     render(NotesLeft, { props: {} });
 
@@ -95,5 +76,51 @@ describe('NotesLeft', () => {
 
     await fireEvent.click(screen.getByText('New note'));
     expect(notesState.selectedId).toBe(NEW_NOTE);
+  });
+
+  it('отправляет заметку контакту из меню по правой кнопке', async () => {
+    render(NotesLeft, { props: {} });
+
+    await fireEvent.contextMenu(screen.getByText('milk'));
+    await fireEvent.click(screen.getByText('Send'));
+
+    expect(screen.getByRole('dialog', { name: 'Send note to' })).toBeInTheDocument();
+    await fireEvent.click(screen.getByText('alice'));
+
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('0xaaaa', 'milk\n\n2 l'));
+    await waitFor(() => expect(document.body.textContent).toContain('Note sent to'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('открывает то же меню кнопкой «⋮» и показывает ошибку отправки', async () => {
+    sendMessage.mockRejectedValueOnce(new Error('offline'));
+    render(NotesLeft, { props: {} });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Note actions' }));
+    await fireEvent.click(screen.getByText('Send'));
+    await fireEvent.click(screen.getByText('alice'));
+
+    await waitFor(() => expect(sendMessage).toHaveBeenCalled());
+    await waitFor(() => expect(notesState.error).toBe('offline'));
+  });
+
+  it('в списке выбора есть и Logos-корреспондент', async () => {
+    chatsState.items = [
+      {
+        id: 'convo-1',
+        name: '0x1234…abcd',
+        lastMessage: '',
+        type: 'direct',
+        backend: 'logos',
+        address: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcd',
+      } as any,
+    ];
+    render(NotesLeft, { props: {} });
+
+    await fireEvent.contextMenu(screen.getByText('milk'));
+    await fireEvent.click(screen.getByText('Send'));
+
+    await fireEvent.click(screen.getByText('0x1234…abcd'));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('convo-1', 'milk\n\n2 l'));
   });
 });

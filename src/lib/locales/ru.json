@@ -628,10 +628,7 @@
   "Give this address to add you to a Logos chat or a group.": "Передайте этот адрес, чтобы добавить вас в чат Logos или группу.",
   "Add members": "Добавить участников",
   "Members added": "Участники добавлены",
-  "Devices": "Устройства",
-  "Logos address of this device": "Адрес Logos этого устройства",
-  "Add the other device address to share notes with it.": "Добавьте адрес другого устройства, чтобы делиться с ним заметками.",
-  "Other device Logos address": "Адрес Logos другого устройства",
-  "The Logos client is not open": "Клиент Logos не открыт",
-  "Device added": "Устройство добавлено"
+  "Send note to": "Отправить заметку",
+  "Note actions": "Действия с заметкой",
+  "Note sent to {name}": "Заметка отправлена: {name}"
 }

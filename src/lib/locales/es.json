@@ -628,10 +628,7 @@
   "Give this address to add you to a Logos chat or a group.": "Comparte esta dirección para que te añadan a un chat Logos o a un grupo.",
   "Add members": "Añadir miembros",
   "Members added": "Miembros añadidos",
-  "Devices": "Dispositivos",
-  "Logos address of this device": "Dirección Logos de este dispositivo",
-  "Add the other device address to share notes with it.": "Añade la dirección del otro dispositivo para compartir notas con él.",
-  "Other device Logos address": "Dirección Logos del otro dispositivo",
-  "The Logos client is not open": "El cliente Logos no está abierto",
-  "Device added": "Dispositivo añadido"
+  "Send note to": "Enviar nota a",
+  "Note actions": "Acciones de la nota",
+  "Note sent to {name}": "Nota enviada a {name}"
 }

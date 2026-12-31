@@ -628,10 +628,7 @@
   "Give this address to add you to a Logos chat or a group.": "提供此地址即可将你加入 Logos 聊天或群组。",
   "Add members": "添加成员",
   "Members added": "已添加成员",
-  "Devices": "设备",
-  "Logos address of this device": "本设备的 Logos 地址",
-  "Add the other device address to share notes with it.": "添加另一台设备的地址即可与其共享笔记。",
-  "Other device Logos address": "另一台设备的 Logos 地址",
-  "The Logos client is not open": "Logos 客户端未打开",
-  "Device added": "已添加设备"
+  "Send note to": "发送笔记给",
+  "Note actions": "笔记操作",
+  "Note sent to {name}": "笔记已发送给 {name}"
 }

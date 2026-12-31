@@ -762,21 +762,33 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   session, fix C2).
 - **Transport:** Status—the personal chat `sha256(public key)` and the
   community channel (as now, but with full pagination and live updates);
-  Logos—through the Logos module, a separate "Notes" group (2026-12-31). The
-  check: in `logos-chat` the identity is per installation
-  (`IdentityMode::LoadOrCreate` creates a random account and installation in
-  `chat.db`; the API has no import from the profile seed), so two devices of
-  one profile have different Logos addresses and a topic derived from the
-  profile key is not possible. The records therefore travel as the same JSON
-  `NoteRecord`s in a Logos group "Notes" whose description carries the marker
-  `stauri-notes:v1` (`notes_logos.rs`); the group is created on demand, a
-  second device is added to it once by its Logos address (the "Devices" panel
-  in Notes, command `notes_logos_add_device`), and from then on there is no
-  synchronisation procedure. On a membership change the whole log is queued
-  again (`requeue_all`): MLS gives a new member only the messages sent after it
-  joined. The group is hidden from the chat list. Limitation of the pinned
-  `libchat`: a created GroupV3 does not survive a restart—the records stay in
-  `app.db` and are readable, and a send after a restart goes through Status.
+  Logos—through the Logos module, a "Notes" group (2026-12-31, reworked). The
+  Logos identity for notes is bound to the profile, not to the installation:
+  the Logos account key is derived from the profile seed (`derive_account_seed`
+  — SHA-256 of the domain `stauri-logos-account-v1|` and the normalised
+  mnemonic), so a profile has one Logos address on all its devices. In
+  `logos-chat` the account endorses an installation (the installation key
+  lives in `chat.db`, the endorsement is published to the account log before
+  saving; an installation from the old random identity is dropped together
+  with `chat.db`), and every installation of the account joins the group via
+  `signers_for_participant`. The "Notes" group with the marker
+  `stauri-notes:v1` in its description (`notes_logos.rs`) is created on demand
+  with the own account as a participant; a new device of the same profile adds
+  itself on open (`add_accounts_to_group_blocking`) with no address input and
+  no "Devices" panel (removed). The records are the same JSON `NoteRecord`s;
+  on a membership change the whole log is queued again (`requeue_all`),
+  because MLS gives a new member only the messages sent after it joined. The
+  group is hidden from the chat list. Limitation of the pinned `libchat`: a
+  created GroupV3 does not survive a restart—the records stay in `app.db` and
+  are readable, and a send after a restart goes through Status.
+- **Sending a note to a contact:** in the notes list, the right-click menu and
+  the "⋮" button (mobile layout) offer "Send note"; the recipient is picked
+  from the unified Status and Logos contact list (`rosterEntries`: mutual
+  Status contacts plus Logos direct chats, a Logos contact row carries the
+  address and the conversation `chatId`). The note goes as a chat message to
+  the chosen correspondent (title and text separated by a blank line) via
+  `messaging_send`; the user does not see which transport the conversation
+  uses. The same list is shown by "Search contact".
 - **Coexistence:** during the transition both transports are read, and writes
   go to the active one (Logos when available; a Logos refusal falls back to
   Status).

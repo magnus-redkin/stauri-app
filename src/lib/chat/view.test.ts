@@ -49,6 +49,13 @@ describe('chat view mapping', () => {
     });
     const direct = channelToChatItem(channel({ kind: 'direct', title: '', members: ['0xp'] }));
     expect(direct.type).toBe('direct');
+    expect(direct.address).toBe('0xp');
+    const peer = channelToChatItem(
+      channel({ kind: 'direct', title: '', members: ['0xme', '0xpeer'] }),
+      '0xme'
+    );
+    expect(peer.address).toBe('0xpeer');
+    expect(group.address).toBeUndefined();
     expect(isLogosChat(direct)).toBe(true);
     // history_only: readable, not postable.
     const historyOnly = channelToChatItem(

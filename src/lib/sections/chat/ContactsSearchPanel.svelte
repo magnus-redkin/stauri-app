@@ -56,7 +56,14 @@
 
   /** Rows to show: the whole list, narrowed by the query when there is one. */
   const matched = $derived(
-    q ? rows.filter((r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)) : rows
+    q
+      ? rows.filter(
+          (r) =>
+            r.name.toLowerCase().includes(q) ||
+            r.id.toLowerCase().includes(q) ||
+            (r.address ?? '').toLowerCase().includes(q)
+        )
+      : rows
   );
 
   onMount(() => {
@@ -72,9 +79,10 @@
       selectChat(row.id);
       return;
     }
-    // A contact maps to its chat, which carries the same id. If the chat is not in
-    // the list yet, reload the list first.
-    const id = row.id;
+    // A contact maps to its chat. A Status contact's chat carries the contact
+    // key as id; a Logos contact's chat is the Logos direct conversation. If
+    // the chat is not in the list yet, reload the list first.
+    const id = row.chatId ?? row.id;
     const open = () => {
       setRightPanel('chat');
       selectChat(id);

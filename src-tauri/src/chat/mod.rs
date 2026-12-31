@@ -170,7 +170,9 @@ async fn run_outside_tokio<T: Send + 'static>(
 /// when the profile directory, database or node cannot be opened.
 #[tauri::command]
 pub async fn logos_open(password: String) -> AppResult<LogosInfo> {
-    run_outside_tokio(move || logos::open_blocking(password)).await?
+    let words = crate::core::seed::profile_words().await?;
+    let seed = logos::derive_account_seed(&words);
+    run_outside_tokio(move || logos::open_blocking(password, seed)).await?
 }
 
 /// Closes the embedded Logos client, if open.

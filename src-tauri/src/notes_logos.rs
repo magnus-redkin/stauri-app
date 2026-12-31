@@ -1,14 +1,19 @@
 //! Notes over the Logos transport: a private Logos group named "Notes".
 //!
-//! Logos identity is per installation: `logos-chat` creates a random account and
-//! installation in each `chat.db` (`IdentityMode::LoadOrCreate`) and has no way
-//! to import an identity from the profile seed. Two devices of one Stauri
-//! profile therefore have two Logos addresses, and a content topic derived from
-//! the profile key — the Status transport — is not possible here. The notes
-//! travel instead as the same JSON records in a Logos group named [`GROUP_NAME`]
-//! whose description is [`GROUP_MARKER`]. The first device creates the group;
-//! another device is added to it once by its Logos address, and from then on
-//! reads and writes the same group with no sync procedure.
+//! The Logos identity of a profile is its account, derived from the profile's
+//! seed phrase (see `chat::logos::derive_account_seed`), so every device of the
+//! profile has the same Logos address; each device holds an installation of its
+//! own, endorsed by that account in the account log. The notes travel as the
+//! same JSON records in a Logos group named [`GROUP_NAME`] whose description is
+//! [`GROUP_MARKER`]. The group's only participant is the profile's own account,
+//! and logos-chat adds every installation of an account to a group created with
+//! it — so a second device of the profile joins the same group on its own, and
+//! there is no address to enter and no synchronisation procedure.
+//!
+//! When two devices each create the group before seeing the other, both groups
+//! carry the marker; the one with the smallest id is used for writing (the
+//! choice is the same on every device) and every marked group is read, so the
+//! records still merge by the usual rule.
 //!
 //! The group is a transport, not a conversation: [`crate::chat::messaging_channels`]
 //! hides it from the chat list. `libchat` in the pinned revision does not
@@ -38,39 +43,50 @@ pub fn available() -> bool {
     crate::chat::logos::status().is_some()
 }
 
-/// The notes group of this installation: the live group when the client knows
-/// one, otherwise the conversation `app.db` remembers with the marker.
-///
-/// # Errors
-/// `Backend`/`Io` when the channel list cannot be read.
-pub fn group_blocking() -> AppResult<Option<String>> {
-    let channels = crate::chat::logos::list_channels_blocking()?;
-    if let Some(id) = channels.into_iter().find(is_notes_channel).map(|c| c.id) {
-        return Ok(Some(id));
-    }
-    // A created GroupV3 is not persisted by libchat across a restart; the row in
-    // app.db still names the group (a send to it fails and falls back to the
-    // Status transport until libchat persists conversations).
-    Ok(
-        crate::chat::logos::stored_conversations_blocking(GROUP_MARKER)?
-            .into_iter()
-            .find(|c| c.class == "group")
-            .map(|c| c.convo_id),
-    )
+/// The own Logos account address of the open client, if it is open.
+pub fn own_account() -> Option<String> {
+    crate::chat::logos::status().map(|info| info.address)
 }
 
-/// The notes group, created when there is none yet.
+/// The notes group used for writing: among the live groups carrying the
+/// marker, the one with the smallest id (the same choice on every device).
+/// `None` when the client knows none — a group from a previous session is not
+/// live after a restart and cannot be written to.
+///
+/// # Errors
+/// `Backend` when the channel list cannot be read.
+pub fn group_blocking() -> AppResult<Option<String>> {
+    let channels = crate::chat::logos::list_channels_blocking()?;
+    Ok(channels
+        .into_iter()
+        .filter(is_notes_channel)
+        .map(|c| c.id)
+        .min())
+}
+
+/// The notes group, created when there is none yet. When there is one, every
+/// installation of the own account that is not in it yet is added: a device
+/// endorsed after the group was created joins on its next pull.
 ///
 /// # Errors
 /// `Config` when the Logos client is closed; `Backend` when logos-chat refuses
-/// the creation.
+/// the creation or the add.
 pub fn ensure_group_blocking() -> AppResult<String> {
-    if let Some(id) = group_blocking()? {
-        return Ok(id);
+    let own = own_account().ok_or_else(|| AppError::config("logos: the client is not open"))?;
+    if let Some(group) = group_blocking()? {
+        match crate::chat::logos::add_accounts_to_group_blocking(group.clone(), vec![own]) {
+            Ok(true) => {
+                tracing::info!(channel = %group, "notes: own installations added to the group")
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e.message, "notes: cannot add the own installations"),
+        }
+        return Ok(group);
     }
-    let channel = crate::chat::logos::create_group_blocking(
+    let channel = crate::chat::logos::create_group_for_accounts_blocking(
         GROUP_NAME.to_string(),
         GROUP_MARKER.to_string(),
+        vec![own],
     )?;
     tracing::info!(channel = %channel.id, "notes: logos group created");
     Ok(channel.id)
@@ -116,6 +132,9 @@ pub fn send_records_blocking(records: &[NoteRecord]) -> (Vec<NoteRecord>, Option
 /// # Errors
 /// `Io` when `app.db` cannot be read.
 pub fn records_blocking() -> AppResult<Vec<NoteRecord>> {
+    // Refresh the conversations into app.db first: a group the other device has
+    // just invited this one to is known to the client before its row exists.
+    let _ = crate::chat::logos::list_channels_blocking();
     let mut records = Vec::new();
     for convo in crate::chat::logos::stored_conversations_blocking(GROUP_MARKER)? {
         for message in crate::chat::logos::all_messages_blocking(&convo.convo_id)? {
@@ -125,27 +144,6 @@ pub fn records_blocking() -> AppResult<Vec<NoteRecord>> {
         }
     }
     Ok(records)
-}
-
-/// Adds another device's Logos address to the notes group, creating the group
-/// first when this is the first device.
-///
-/// # Errors
-/// `Config` for an address that is not a Logos address or a closed client;
-/// `Backend` when logos-chat refuses the add.
-pub fn add_device_blocking(address: String) -> AppResult<()> {
-    let address = address.trim().to_string();
-    if !crate::chat::is_logos_address(&address) {
-        return Err(AppError::config(
-            "notes: a Logos address is 64 hex characters",
-        ));
-    }
-    let group = ensure_group_blocking()?;
-    let members = crate::chat::logos::group_members_blocking(&group)?;
-    if members.iter().any(|m| m.eq_ignore_ascii_case(&address)) {
-        return Ok(());
-    }
-    crate::chat::logos::add_members_blocking(group, vec![address])
 }
 
 #[cfg(test)]
@@ -208,11 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn adding_a_device_requires_a_logos_address() {
-        assert!(add_device_blocking("not-an-address".to_string()).is_err());
-        assert!(add_device_blocking("0x".to_string()).is_err());
-        assert!(add_device_blocking("ab".repeat(31)).is_err());
-        // A valid address needs an open client; without one it is a Config error.
-        assert!(add_device_blocking("ab".repeat(32)).is_err());
+    fn without_an_open_client_there_is_no_own_account() {
+        assert!(own_account().is_none());
     }
 }

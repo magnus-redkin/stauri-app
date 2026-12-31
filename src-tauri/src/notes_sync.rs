@@ -823,21 +823,6 @@ pub async fn notes_refresh() -> AppResult<SyncReport> {
     Ok(report)
 }
 
-/// Adds another device (its Logos address) to the Logos notes group.
-///
-/// The group is created on the first call. Once the address is added, the
-/// other device reads and writes the same notes with no further steps.
-///
-/// # Errors
-/// `Config` for an address that is not a Logos address or a closed Logos
-/// client; `Backend` when logos-chat refuses the add.
-#[tauri::command]
-pub async fn notes_logos_add_device(address: String) -> AppResult<()> {
-    tokio::task::spawn_blocking(move || crate::notes_logos::add_device_blocking(address))
-        .await
-        .map_err(|e| AppError::internal(format!("notes: logos add device panicked: {e}")))?
-}
-
 /// The notes chats of the signed-in profile, for the chat list to hide.
 ///
 /// # Errors

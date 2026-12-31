@@ -54,6 +54,19 @@ pub async fn fetch_seed_phrase() -> AppResult<SeedInfo> {
     Ok(SeedInfo { word_count: count })
 }
 
+/// The profile's seed words, read from status-go without storing them.
+///
+/// Used by the Logos adapter: the account key of the Logos identity is derived
+/// from the phrase, so every device of the profile gets the same address.
+///
+/// # Errors
+/// As [`fetch_seed_phrase`].
+pub(crate) async fn profile_words() -> AppResult<Vec<String>> {
+    let parsed =
+        crate::core::inprocess::call_rpc("settings_getSettings", serde_json::json!([])).await?;
+    mnemonic_words(&parsed)
+}
+
 /// Extracts the seed words from a `settings_getSettings` reply.
 ///
 /// @param reply - Reply of [`crate::core::inprocess::call_rpc`], which has already

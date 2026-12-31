@@ -108,6 +108,11 @@ url = "2"
 # docs/BUILDING.md); без неё `cargo check`/`clippy` проходят, бинарник — нет.
 logos-chat = { git = "https://github.com/logos-messaging/logos-chat", rev = "25f062ab564a81684315aabdde09dd80be50bc0d" }
 message-store = { git = "https://github.com/logos-messaging/logos-chat", rev = "25f062ab564a81684315aabdde09dd80be50bc0d" }
+# Logos-идентичность профиля (src/chat/logos.rs): ключ аккаунта выводится из
+# сид-фразы, установка одобряется в account log на реестре. Те же ревизии.
+logos-account = { git = "https://github.com/logos-messaging/logos-chat", rev = "25f062ab564a81684315aabdde09dd80be50bc0d", package = "account" }
+logos-account-log = { git = "https://github.com/logos-messaging/logos-chat", rev = "25f062ab564a81684315aabdde09dd80be50bc0d", package = "account-log" }
+logos-components = { git = "https://github.com/logos-messaging/logos-chat", rev = "25f062ab564a81684315aabdde09dd80be50bc0d", package = "components" }
 
 # Открытие внешних ссылок системным обработчиком (src/opener.rs).
 #

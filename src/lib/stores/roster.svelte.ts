@@ -46,6 +46,13 @@ export interface RosterEntry {
   contact?: any;
   /** Chat id of a channel; equal to `id` for contacts (a direct chat keeps the key as id). */
   chatId?: string;
+  /**
+   * Transport of the conversation: Status contacts are mutual Status records,
+   * Logos contacts are Logos direct conversations. The user sees one list.
+   */
+  backend?: 'status' | 'logos';
+  /** Logos address of the peer, for Logos contacts only. */
+  address?: string;
 }
 
 /**
@@ -97,6 +104,27 @@ export function rosterEntries(): RosterEntry[] {
       };
     });
 
+  // Logos correspondents: a Logos direct conversation is the accepted contact
+  // of the new format. They join the same list as the Status contacts, with
+  // the address as the brief second line, so search and pickers never ask the
+  // user which transport a person is on.
+  const logosContacts: RosterEntry[] = chatsState.items
+    .filter((c) => c.backend === 'logos' && c.type === 'direct' && c.address)
+    .map((c) => {
+      const address = String(c.address ?? '');
+      return {
+        kind: 'contact' as const,
+        key: `l:${c.id}`,
+        id: c.id,
+        name: c.name,
+        subtitle: address ? `${address.slice(0, 10)}…` : '',
+        lastMessage: clipMessage(c.lastMessage),
+        chatId: c.id,
+        backend: 'logos' as const,
+        address,
+      };
+    });
+
   const channels: RosterEntry[] = chatsState.items
     .filter((c) => c.type === 'community' || c.type === 'channel')
     .map((c) => ({
@@ -109,7 +137,7 @@ export function rosterEntries(): RosterEntry[] {
       chatId: c.id,
     }));
 
-  return [...contacts, ...channels].sort((a, b) =>
+  return [...contacts, ...logosContacts, ...channels].sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
   );
 }
