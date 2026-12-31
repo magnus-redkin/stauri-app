@@ -6,28 +6,22 @@ import ChatMain from './ChatMain.svelte';
 import { chatsState } from '$lib/stores/chatsStore.svelte';
 import { statusState } from '$lib/stores/statusStore.svelte';
 import { feedsState } from '$lib/stores/feedsStore.svelte';
-import {
-  getChatMessages,
-  editMessage,
-  deleteMessageForEveryone,
-  deleteMessageForMe,
-} from '$lib/status/messaging';
-import { sendMessage, listMessages } from '$lib/chat/api';
+import { getChatMessages } from '$lib/status/messaging';
+import { sendMessage, listMessages, editMessage, deleteMessage } from '$lib/chat/api';
 import { scenarioLog } from '$lib/utils/scenario';
 
 vi.mock('$lib/status/messaging', () => ({
   getChatMessages: vi.fn(),
-  editMessage: vi.fn(),
-  deleteMessageForEveryone: vi.fn(),
-  deleteMessageForMe: vi.fn(),
   isReply: (m: any) => !!m?.responseTo,
 }));
 
-// The domain boundary: sending goes through `messaging_send` for both formats.
+// The domain boundary: send, edit and delete go through the messaging commands.
 vi.mock('$lib/chat/api', () => ({
   listMessages: vi.fn(),
   sendMessage: vi.fn(),
   addMembers: vi.fn(),
+  editMessage: vi.fn(),
+  deleteMessage: vi.fn(),
 }));
 
 /** The sent message as the domain command returns it (no id: local echo). */
@@ -40,6 +34,7 @@ function sentMessage(channelId: string, text: string): any {
     timestamp_ms: 0,
     delivered: false,
     from_self: true,
+    edited: false,
   };
 }
 
@@ -189,8 +184,7 @@ describe('ChatMain: message menu', () => {
     fetchMock.mockReset();
     vi.mocked(sendMessage).mockReset();
     vi.mocked(editMessage).mockReset();
-    vi.mocked(deleteMessageForEveryone).mockReset();
-    vi.mocked(deleteMessageForMe).mockReset();
+    vi.mocked(deleteMessage).mockReset();
     statusState.backendRunning = true;
     statusState.publicKey = ME;
     chatsState.contacts = [];
@@ -249,7 +243,14 @@ describe('ChatMain: message menu', () => {
 
   it('edit puts the text back into the composer and saves through editMessage', async () => {
     vi.mocked(editMessage).mockResolvedValue({
-      result: { messages: [{ id: '0x01', clock: 1, text: 'mine, fixed', from: ME, contentType: 1, editedAt: 5 }] },
+      id: '0x01',
+      channel_id: '0xalice',
+      sender: ME,
+      content: 'mine, fixed',
+      timestamp_ms: 1,
+      delivered: false,
+      from_self: true,
+      edited: true,
     });
     render(ChatMain);
     await settle();
@@ -265,7 +266,7 @@ describe('ChatMain: message menu', () => {
     await fireEvent.keyDown(field, { key: 'Enter' });
     await settle();
 
-    expect(editMessage).toHaveBeenCalledWith('0x01', 'mine, fixed');
+    expect(editMessage).toHaveBeenCalledWith('0xalice', '0x01', 'mine, fixed');
     expect(sendMessage).not.toHaveBeenCalled();
     expect(screen.getByText('mine, fixed')).toBeInTheDocument();
     expect(screen.getByText('edited')).toBeInTheDocument();
@@ -288,7 +289,7 @@ describe('ChatMain: message menu', () => {
   });
 
   it('delete for everyone removes the message after ticking the box', async () => {
-    vi.mocked(deleteMessageForEveryone).mockResolvedValue({});
+    vi.mocked(deleteMessage).mockResolvedValue(undefined);
     render(ChatMain);
     await settle();
     await openMenu('mine');
@@ -300,13 +301,13 @@ describe('ChatMain: message menu', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await settle();
 
-    expect(deleteMessageForEveryone).toHaveBeenCalledWith('0x01');
+    expect(deleteMessage).toHaveBeenCalledWith('0xalice', '0x01', true);
     expect(screen.queryByText('mine')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('delete for me hides a foreign message locally', async () => {
-    vi.mocked(deleteMessageForMe).mockResolvedValue({});
+    vi.mocked(deleteMessage).mockResolvedValue(undefined);
     render(ChatMain);
     await settle();
     await openMenu('theirs');
@@ -319,12 +320,12 @@ describe('ChatMain: message menu', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await settle();
 
-    expect(deleteMessageForMe).toHaveBeenCalledWith('0xalice', '0x02');
+    expect(deleteMessage).toHaveBeenCalledWith('0xalice', '0x02', false);
     expect(screen.queryByText('theirs')).toBeNull();
   });
 
   it('without the tick the message is only hidden on this device', async () => {
-    vi.mocked(deleteMessageForMe).mockResolvedValue({});
+    vi.mocked(deleteMessage).mockResolvedValue(undefined);
     render(ChatMain);
     await settle();
     await openMenu('mine');
@@ -336,8 +337,33 @@ describe('ChatMain: message menu', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await settle();
 
-    expect(deleteMessageForEveryone).not.toHaveBeenCalled();
-    expect(deleteMessageForMe).toHaveBeenCalledWith('0xalice', '0x01');
+    expect(deleteMessage).toHaveBeenCalledWith('0xalice', '0x01', false);
+  });
+
+  it('Logos: the message menu offers neither Edit nor Delete', async () => {
+    vi.mocked(listMessages).mockResolvedValue({
+      messages: [{
+        id: 'm1',
+        channel_id: 'convo-1',
+        sender: ME,
+        content: 'logos mine',
+        timestamp_ms: 1_700_000_000_000,
+        delivered: false,
+        from_self: true,
+        edited: false,
+      }],
+      cursor: '',
+    });
+    chatsState.selected = {
+      id: 'convo-1', name: 'Team', type: 'channel', backend: 'logos', canPost: true,
+    } as any;
+    render(ChatMain);
+    await settle();
+    await openMenu('logos mine');
+
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull();
   });
 
   it('a declined confirmation deletes nothing', async () => {
@@ -349,8 +375,7 @@ describe('ChatMain: message menu', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await settle();
 
-    expect(deleteMessageForEveryone).not.toHaveBeenCalled();
-    expect(deleteMessageForMe).not.toHaveBeenCalled();
+    expect(deleteMessage).not.toHaveBeenCalled();
     expect(screen.getByText('mine')).toBeInTheDocument();
   });
 

@@ -77,6 +77,10 @@ pub struct Message {
     pub delivered: bool,
     /// Sent by the signed-in profile.
     pub from_self: bool,
+    /// The text was replaced after sending (Status `editedAt`). The Logos
+    /// format has no edit operation yet, so it is always `false` there.
+    #[serde(default)]
+    pub edited: bool,
 }
 
 /// One page of a channel's history, newest first.
@@ -226,6 +230,7 @@ pub async fn messaging_send(
             timestamp_ms: logos_store::now_ms().max(0) as u64,
             delivered: false,
             from_self: true,
+            edited: false,
         });
     }
     status::send_message(
@@ -320,6 +325,48 @@ pub async fn messaging_add_members(channel_id: String, members: Vec<String>) -> 
         .map_err(|e| AppError::internal(format!("logos add members panicked: {e}")))?
 }
 
+/// Replaces the text of a message of the signed-in profile and returns the
+/// updated message. Only Status messages can be edited: the Logos format has
+/// no edit operation yet.
+///
+/// # Errors
+/// `Config` for an empty text or a Logos channel; `Backend` when the messenger
+/// refuses the edit (not the author, unsupported content).
+#[tauri::command]
+pub async fn messaging_edit_message(
+    channel_id: String,
+    message_id: String,
+    text: String,
+) -> AppResult<Message> {
+    if is_logos_channel(channel_id.clone()).await? {
+        return Err(AppError::config(
+            "editing is supported only for Status messages",
+        ));
+    }
+    status::edit_message(&channel_id, &message_id, &text).await
+}
+
+/// Deletes a message: for everyone when `for_everyone` is set, otherwise hides
+/// it on this profile's devices only. Only Status messages can be deleted: the
+/// Logos format has no delete operation yet.
+///
+/// # Errors
+/// `Config` for a Logos channel; `Backend` when the messenger refuses the
+/// deletion (not the author or a moderator, unsupported content).
+#[tauri::command]
+pub async fn messaging_delete_message(
+    channel_id: String,
+    message_id: String,
+    for_everyone: bool,
+) -> AppResult<()> {
+    if is_logos_channel(channel_id.clone()).await? {
+        return Err(AppError::config(
+            "deleting is supported only for Status messages",
+        ));
+    }
+    status::delete_message(&channel_id, &message_id, for_everyone).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,10 +446,12 @@ mod tests {
             timestamp_ms: 1_700_000_000_000,
             delivered: true,
             from_self: false,
+            edited: true,
         };
         let value = serde_json::to_value(&message).unwrap();
         assert_eq!(value["from_self"], false);
         assert_eq!(value["delivered"], true);
+        assert_eq!(value["edited"], true);
         let back: Message = serde_json::from_value(value).unwrap();
         assert_eq!(back, message);
     }

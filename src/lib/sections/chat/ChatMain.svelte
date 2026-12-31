@@ -3,15 +3,15 @@
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { untrack } from 'svelte';
-  import {
-    getChatMessages,
-    editMessage,
-    deleteMessageForEveryone,
-    deleteMessageForMe,
-    isReply,
-  } from '$lib/status/messaging';
+  import { getChatMessages, isReply } from '$lib/status/messaging';
   import { statusState } from '$lib/stores/statusStore.svelte';
-import { addMembers, listMessages, sendMessage } from '$lib/chat/api';
+import {
+  addMembers,
+  deleteMessage,
+  editMessage,
+  listMessages,
+  sendMessage,
+} from '$lib/chat/api';
 import { isLogosChat, messageToView } from '$lib/chat/view';
   import { scenarioLog, short } from '$lib/utils/scenario';
   import { channelInviteLink } from '$lib/status/invite';
@@ -373,14 +373,17 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
   /** Actions offered for a message; only those status-go would accept. */
   function menuItems(msg: any): MenuItem[] {
     const myKey = statusState.publicKey;
+    // The Logos format has no edit or delete operation yet: the domain commands
+    // refuse them, so the menu does not offer them.
+    const logos = isLogosChat(chatsState.selected ?? {});
     const extras: MenuItem[] = [];
-    if (canWrite && canEditMessage(msg, myKey)) {
+    if (canWrite && !logos && canEditMessage(msg, myKey)) {
       extras.push({ label: i18n.t('Edit'), onSelect: () => startEdit(msg) });
     }
     if (chatsState.selected?.type === 'community') {
       extras.push({ label: i18n.t('Copy link'), onSelect: copyPostLink });
     }
-    const mode = deleteMode(msg, myKey, canModerate);
+    const mode = logos ? null : deleteMode(msg, myKey, canModerate);
     return buildMenu({
       copy: msg.text ? () => copyText(msg) : undefined,
       select: () => (selectedMsgId = selectedMsgId === msg.id ? null : msg.id),
@@ -430,10 +433,15 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
   async function commitEdit(msg: any, text: string): Promise<boolean> {
     editing = null;
     if (text === msg.text) return true;
+    const chat = chatsState.selected;
+    if (!chat) return false;
     try {
-      const res = await editMessage(msg.id, text);
-      const updated = (res?.result?.messages || []).find((m: any) => m.id === msg.id);
-      messages = messages.map((m) => (m.id === msg.id ? (updated ?? { ...m, text, editedAt: Date.now() }) : m));
+      // The domain command replaces the text through status-go; the rest of the
+      // record (responseTo, clock, …) stays as it was in the feed.
+      const updated = await editMessage(chat.id, msg.id, text);
+      messages = messages.map((m) =>
+        m.id === msg.id ? { ...m, text: updated.content, editedAt: m.editedAt || Date.now() } : m
+      );
       scenarioLog('message-menu', 'edited', { message: short(msg.id) });
       return true;
     } catch (e) {
@@ -467,8 +475,7 @@ import { isLogosChat, messageToView } from '$lib/chat/view';
     const chat = chatsState.selected;
     if (!chat) return;
     try {
-      if (mode === 'everyone') await deleteMessageForEveryone(msg.id);
-      else await deleteMessageForMe(chat.id, msg.id);
+      await deleteMessage(chat.id, msg.id, mode === 'everyone');
       messages = messages.filter((m) => m.id !== msg.id);
       if (openPostId === msg.id) openPostId = null;
       if (editing?.id === msg.id) cancelEdit();

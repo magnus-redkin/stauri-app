@@ -67,6 +67,7 @@ describe('chat view mapping', () => {
       timestamp_ms: 1_700_000_000_000,
       delivered: true,
       from_self: true,
+      edited: false,
     };
     const ownView = messageToView(own);
     expect(ownView).toMatchObject({
@@ -89,5 +90,9 @@ describe('chat view mapping', () => {
     const incomingView = messageToView(incoming);
     expect(incomingView.from).toBe('0xpeer');
     expect(incomingView.outgoingStatus).toBe('');
+    expect(incomingView.editedAt).toBe(0);
+
+    // An edited message carries a non-zero marker the feed shows as "edited".
+    expect(messageToView({ ...own, edited: true }).editedAt).toBeGreaterThan(0);
   });
 });

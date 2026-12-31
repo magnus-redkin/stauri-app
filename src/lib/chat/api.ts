@@ -39,6 +39,8 @@ export interface DomainMessage {
   timestamp_ms: number;
   delivered: boolean;
   from_self: boolean;
+  /** The text was replaced after sending (Status only). */
+  edited: boolean;
 }
 
 export interface MessagesPage {
@@ -102,6 +104,30 @@ export async function createStatusChannel(
   kind: 'news' | 'request' | 'issues'
 ): Promise<DomainChannel> {
   return await invoke<DomainChannel>('messaging_create_status_channel', { name, description, kind });
+}
+
+/**
+ * Replaces the text of an own Status message and returns the updated message.
+ * Logos messages cannot be edited yet.
+ */
+export async function editMessage(
+  channelId: string,
+  messageId: string,
+  text: string
+): Promise<DomainMessage> {
+  return await invoke<DomainMessage>('messaging_edit_message', { channelId, messageId, text });
+}
+
+/**
+ * Deletes a Status message: for everyone, or only on this profile's devices.
+ * Logos messages cannot be deleted yet.
+ */
+export async function deleteMessage(
+  channelId: string,
+  messageId: string,
+  forEveryone: boolean
+): Promise<void> {
+  await invoke('messaging_delete_message', { channelId, messageId, forEveryone });
 }
 
 /** Adds members (Logos addresses) to a Logos group. */

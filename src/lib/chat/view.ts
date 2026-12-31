@@ -62,6 +62,8 @@ export function messageToView(message: DomainMessage): any {
     contentType: 1,
     delivered: message.delivered,
     fromSelf: message.from_self,
+    // status-go keeps a Lamport clock here; the feed only checks that it is set.
+    editedAt: message.edited ? 1 : 0,
   };
 }
 

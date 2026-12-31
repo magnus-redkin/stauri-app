@@ -236,6 +236,8 @@ fn message_from_stored(stored: &StoredMessage) -> Message {
         timestamp_ms: message.timestamp_ms.max(0) as u64,
         delivered: stored.delivered,
         from_self: message.direction == Direction::Sent,
+        // libchat has no edit operation.
+        edited: false,
     }
 }
 

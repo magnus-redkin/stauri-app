@@ -207,6 +207,8 @@ pub fn run() {
             chat::logos_close,
             chat::logos_status,
             chat::messaging_send,
+            chat::messaging_edit_message,
+            chat::messaging_delete_message,
             chat::messaging_create_direct,
             chat::messaging_create_group,
         chat::messaging_create_status_channel,

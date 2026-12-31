@@ -140,8 +140,17 @@
         `logos-chat` его игнорирует — события о неудачной отправке
         приложению нет, поэтому автоматический повтор в Stauri требует
         доработки `logos-chat` (просить событие/ошибку отправки в
-        upstream); пока только ручные повторы. Дальше — правки/удаление
-        сообщений Status через доменные команды, транспорт Notes в Logos.
+        upstream); пока только ручные повторы. Сделано (2026-12-31):
+        правки и удаление сообщений Status через доменные команды —
+        `messaging_edit_message` (`wakuext_editMessage`, id в `0x`-hex,
+        возвращает `Message` с `edited`) и `messaging_delete_message`
+        (`wakuext_deleteMessageAndSend` для всех / `wakuext_deleteMessageForMeAndSync`
+        для себя); в доменной модели `Message.edited` (по `editedAt` —
+        Lamport clock status-go), `messageToView` даёт `editedAt`; `ChatMain`
+        правит/удаляет через `$lib/chat/api` (`editMessage`, `deleteMessage`),
+        для Logos-сообщений пункты Edit/Delete в меню скрыты (у формата нет
+        правки/удаления, команды для Logos-канала отвечают `Config`-ошибкой).
+        Дальше — транспорт Notes в Logos.
   - [x] Notes — постоянный модуль ядра наравне с Messaging и Wallet (2026-12-29):
         статус-транспорт в ядре — `notes_sync.rs` с командами `notes_list`,
         `notes_put`, `notes_remove`, `notes_refresh`, `notes_transport_command`,

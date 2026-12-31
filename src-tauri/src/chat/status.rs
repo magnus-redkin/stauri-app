@@ -174,6 +174,7 @@ pub fn message_from_raw(raw: &Value, channel_id: &str, own_key: &str) -> Option<
         timestamp_ms: raw.get("timestamp").and_then(Value::as_u64).unwrap_or(0),
         delivered: outgoing == "delivered",
         from_self,
+        edited: raw.get("editedAt").and_then(Value::as_u64).unwrap_or(0) > 0,
     })
 }
 
@@ -417,8 +418,94 @@ pub async fn send_message(
             timestamp_ms: now_ms().max(0) as u64,
             delivered: false,
             from_self: true,
+            edited: false,
         }),
     )
+}
+
+/// Message id in the `0x`-hex form the edit call expects (`requests.EditMessage.id`
+/// is `HexBytes`). Mirrors `normalizeHex` in `src/lib/status/messaging.ts`.
+fn normalize_message_id(id: &str) -> String {
+    let value = id.trim();
+    if value.starts_with("0x") || value.starts_with("0X") {
+        value.to_string()
+    } else {
+        format!("0x{value}")
+    }
+}
+
+/// Body of `wakuext_editMessage`.
+fn edit_message_params(message_id: &str, text: &str) -> Value {
+    json!([{ "id": normalize_message_id(message_id), "text": text }])
+}
+
+/// Picks the edited message out of a `wakuext_editMessage` answer.
+///
+/// The answer carries the edited message (and its parent for a comment); the
+/// message is found by its id.
+fn edited_message(
+    res: &Value,
+    channel_id: &str,
+    message_id: &str,
+    own_key: &str,
+) -> Option<Message> {
+    let wanted = normalize_message_id(message_id);
+    let raw = res.get("messages").and_then(Value::as_array)?;
+    let found = raw.iter().find(|m| {
+        m.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.eq_ignore_ascii_case(&wanted))
+    })?;
+    message_from_raw(found, channel_id, own_key)
+}
+
+/// Replaces the text of an own Status message and returns the edited message
+/// as the domain model.
+///
+/// # Errors
+/// `Config` for an empty text; `Backend` when the messenger is not running or
+/// refuses the edit.
+pub async fn edit_message(channel_id: &str, message_id: &str, text: &str) -> AppResult<Message> {
+    if text.trim().is_empty() {
+        return Err(AppError::config("message text is required"));
+    }
+    let own_key = own_public_key().await;
+    let res = call("wakuext_editMessage", edit_message_params(message_id, text)).await?;
+    Ok(
+        edited_message(&res, channel_id, message_id, &own_key).unwrap_or_else(|| Message {
+            id: normalize_message_id(message_id),
+            channel_id: channel_id.to_string(),
+            sender: own_key,
+            content: text.to_string(),
+            timestamp_ms: 0,
+            delivered: false,
+            from_self: true,
+            edited: true,
+        }),
+    )
+}
+
+/// Deletes a Status message for everyone or hides it on this profile's devices
+/// only.
+///
+/// # Errors
+/// `Backend` when the messenger is not running or refuses the deletion.
+pub async fn delete_message(
+    channel_id: &str,
+    message_id: &str,
+    for_everyone: bool,
+) -> AppResult<()> {
+    let message_id = message_id.trim();
+    if for_everyone {
+        call("wakuext_deleteMessageAndSend", json!([message_id])).await?;
+    } else {
+        call(
+            "wakuext_deleteMessageForMeAndSync",
+            json!([channel_id, message_id]),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Channel kinds of the AKK scheme, with their description prefix and whether
@@ -674,6 +761,13 @@ mod tests {
         let echo = json!({"id": "m4", "from": "me", "text": "echo"});
         assert!(message_from_raw(&echo, "c1", "").unwrap().from_self);
         assert!(message_from_raw(&json!({"text": "no id"}), "c1", "").is_none());
+
+        // editedAt is a Lamport clock: non-zero means the text was replaced.
+        let edited = json!({"id": "m5", "from": "me", "text": "fixed", "editedAt": 7});
+        assert!(message_from_raw(&edited, "c1", "").unwrap().edited);
+        assert!(!message_from_raw(&echo, "c1", "").unwrap().edited);
+        let zero = json!({"id": "m6", "from": "me", "text": "x", "editedAt": 0});
+        assert!(!message_from_raw(&zero, "c1", "").unwrap().edited);
     }
 
     #[test]
@@ -814,5 +908,37 @@ mod tests {
         assert!(find_direct(&channels, &other_key()).is_none());
         // A group with the same id is not a direct chat.
         assert!(find_direct(&channels, "0xother").is_none());
+    }
+
+    #[test]
+    fn an_edit_request_normalises_the_message_id_and_keeps_the_text() {
+        assert_eq!(normalize_message_id("0x01ab"), "0x01ab");
+        assert_eq!(normalize_message_id("01ab"), "0x01ab");
+        assert_eq!(normalize_message_id(" 0X01ab "), "0X01ab");
+        let params = edit_message_params("01ab", "fixed text");
+        assert_eq!(params[0]["id"], "0x01ab");
+        assert_eq!(params[0]["text"], "fixed text");
+    }
+
+    #[test]
+    fn editing_picks_the_message_by_id_from_the_answer() {
+        let own = own_compressed();
+        let answer = json!({
+            "messages": [
+                { "id": "0xparent", "chatId": "c1", "from": "other", "text": "post", "responseTo": "" },
+                { "id": "0x02AB", "chatId": "c1", "from": own, "text": "fixed", "editedAt": 9, "outgoingStatus": "delivered" },
+            ]
+        });
+        let message = edited_message(&answer, "c1", "02ab", &own).unwrap();
+        assert_eq!(message.id, "0x02AB");
+        assert_eq!(message.channel_id, "c1");
+        assert_eq!(message.content, "fixed");
+        assert!(message.edited);
+        assert!(message.from_self);
+        assert!(message.delivered);
+
+        // Nothing matches: the caller falls back to a local echo.
+        assert!(edited_message(&json!({"messages": []}), "c1", "02ab", &own).is_none());
+        assert!(edited_message(&json!({}), "c1", "02ab", &own).is_none());
     }
 }
