@@ -55,3 +55,13 @@ export async function notesPut(input: NoteInput): Promise<{ id: string }> {
 export async function notesRemove(id: string): Promise<{ id: string }> {
   return await invoke<{ id: string }>('notes_remove', { id });
 }
+
+/**
+ * Adds another device to the Logos notes group by its Logos address.
+ *
+ * The group is created on the first call; once the address is added, the other
+ * device reads and writes the same notes with no further steps.
+ */
+export async function notesLogosAddDevice(address: string): Promise<void> {
+  await invoke('notes_logos_add_device', { address });
+}

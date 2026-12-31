@@ -117,6 +117,93 @@ impl AppStore {
         }
     }
 
+    /// Description of a stored conversation, if it is known.
+    ///
+    /// # Errors
+    /// Returns the SQLite error when the query fails.
+    pub fn description_of(&self, convo_id: &str) -> rusqlite::Result<Option<String>> {
+        match self.conn.query_row(
+            "SELECT description FROM app_conversations WHERE convo_id = ?1",
+            [convo_id],
+            |row| row.get(0),
+        ) {
+            Ok(description) => Ok(Some(description)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Stored title and description of a conversation, if it is known.
+    ///
+    /// # Errors
+    /// Returns the SQLite error when the query fails.
+    pub fn title_and_description(
+        &self,
+        convo_id: &str,
+    ) -> rusqlite::Result<Option<(String, String)>> {
+        match self.conn.query_row(
+            "SELECT title, description FROM app_conversations WHERE convo_id = ?1",
+            [convo_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ) {
+            Ok(pair) => Ok(Some(pair)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Conversations stored with exactly this description, newest activity
+    /// first.
+    ///
+    /// # Errors
+    /// Returns the SQLite error when the query fails.
+    pub fn conversations_by_description(
+        &self,
+        description: &str,
+    ) -> rusqlite::Result<Vec<Conversation>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT convo_id, class, protocol, title, description, members
+             FROM app_conversations WHERE description = ?1
+             ORDER BY last_activity_ms DESC, convo_id",
+        )?;
+        let rows = stmt.query_map([description], |row| {
+            let members: String = row.get(5)?;
+            Ok(Conversation {
+                convo_id: row.get(0)?,
+                class: row.get(1)?,
+                protocol: row.get(2)?,
+                title: row.get(3)?,
+                description: row.get(4)?,
+                members: serde_json::from_str(&members).unwrap_or_default(),
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Every stored message of a conversation, oldest first.
+    ///
+    /// # Errors
+    /// Returns the SQLite error from `message-store`.
+    pub fn all_messages(&self, convo_id: &str) -> rusqlite::Result<Vec<StoredMessage>> {
+        let store = MessageStore::new(&self.conn);
+        let mut all: Vec<StoredMessage> = Vec::new();
+        let mut before: Option<i64> = None;
+        loop {
+            let page = store.messages(convo_id, before, 500)?;
+            let Some(first) = page.first().map(|m| m.seq) else {
+                break;
+            };
+            let short = page.len() < 500;
+            all.extend(page);
+            if short || Some(first) == before {
+                break;
+            }
+            before = Some(first);
+        }
+        all.sort_by_key(|m| m.seq);
+        Ok(all)
+    }
+
     /// Inserts or replaces a conversation row as a whole. `created_at_ms` is
     /// kept from the first save.
     ///

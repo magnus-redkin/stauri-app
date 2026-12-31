@@ -762,12 +762,24 @@ English; the Russian plan and its English copy live in `stauri-app/docs/{ru,en}`
   session, fix C2).
 - **Transport:** Status—the personal chat `sha256(public key)` and the
   community channel (as now, but with full pagination and live updates);
-  Logos—through the Logos module. The Logos transport option (a separate
-  "Notes" group or a topic derived from the profile key) is chosen after
-  checking how the Logos identity behaves on two devices of one profile; the
-  criterion is efficiency and no manual synchronisation.
+  Logos—through the Logos module, a separate "Notes" group (2026-12-31). The
+  check: in `logos-chat` the identity is per installation
+  (`IdentityMode::LoadOrCreate` creates a random account and installation in
+  `chat.db`; the API has no import from the profile seed), so two devices of
+  one profile have different Logos addresses and a topic derived from the
+  profile key is not possible. The records therefore travel as the same JSON
+  `NoteRecord`s in a Logos group "Notes" whose description carries the marker
+  `stauri-notes:v1` (`notes_logos.rs`); the group is created on demand, a
+  second device is added to it once by its Logos address (the "Devices" panel
+  in Notes, command `notes_logos_add_device`), and from then on there is no
+  synchronisation procedure. On a membership change the whole log is queued
+  again (`requeue_all`): MLS gives a new member only the messages sent after it
+  joined. The group is hidden from the chat list. Limitation of the pinned
+  `libchat`: a created GroupV3 does not survive a restart—the records stay in
+  `app.db` and are readable, and a send after a restart goes through Status.
 - **Coexistence:** during the transition both transports are read, and writes
-  go to the active one (Logos when available).
+  go to the active one (Logos when available; a Logos refusal falls back to
+  Status).
 
 ## 8. Building and pinning
 

@@ -180,10 +180,16 @@ fn refresh_conversation(
         .unwrap_or_default();
     members.sort();
     let (title, description) = if class == "group" {
-        client
-            .group_metadata(convo_id)
-            .map(|meta| (meta.name, meta.desc))
-            .unwrap_or_default()
+        match client.group_metadata(convo_id) {
+            Ok(meta) => (meta.name, meta.desc),
+            // The client may have lost a conversation's metadata across a restart;
+            // the stored row keeps what the interface last knew about it.
+            Err(_) => store
+                .title_and_description(convo_id)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+        }
     } else {
         (String::new(), String::new())
     };
@@ -495,6 +501,91 @@ pub fn messages_blocking(channel_id: &str, limit: usize) -> AppResult<MessagesPa
         // History paging of the app store is a later step; an empty cursor ends it.
         cursor: String::new(),
     })
+}
+
+/// Every stored message of a Logos channel, oldest first (from `app.db`).
+///
+/// # Errors
+/// `Config` when the client is closed; `Io` when `app.db` cannot be read.
+pub fn all_messages_blocking(channel_id: &str) -> AppResult<Vec<Message>> {
+    let guard = state();
+    let Some(open) = guard.as_ref() else {
+        return Err(AppError::config("logos: the client is not open"));
+    };
+    let store = open
+        .store
+        .lock()
+        .map_err(|_| AppError::internal("logos store lock poisoned"))?;
+    let stored = store
+        .all_messages(channel_id)
+        .map_err(|e| AppError::io(format!("logos app.db: {e}")))?;
+    Ok(stored.iter().map(message_from_stored).collect())
+}
+
+/// Conversations `app.db` knows with exactly this description, newest
+/// activity first. Empty when the client is closed.
+///
+/// # Errors
+/// `Internal` when a lock is poisoned; `Io` when `app.db` cannot be read.
+pub fn stored_conversations_blocking(description: &str) -> AppResult<Vec<Conversation>> {
+    let guard = state();
+    let Some(open) = guard.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let store = open
+        .store
+        .lock()
+        .map_err(|_| AppError::internal("logos store lock poisoned"))?;
+    store
+        .conversations_by_description(description)
+        .map_err(|e| AppError::io(format!("logos app.db: {e}")))
+}
+
+/// Description of a Logos group: from the client while it knows the
+/// conversation, from `app.db` otherwise.
+///
+/// # Errors
+/// `Internal` when a lock is poisoned; `Io` when `app.db` cannot be read.
+pub fn group_description_blocking(channel_id: &str) -> AppResult<Option<String>> {
+    let guard = state();
+    let Some(open) = guard.as_ref() else {
+        return Ok(None);
+    };
+    if let Ok(client) = open.client.lock()
+        && let Ok(meta) = client.group_metadata(channel_id)
+        && !meta.desc.is_empty()
+    {
+        return Ok(Some(meta.desc));
+    }
+    let store = open
+        .store
+        .lock()
+        .map_err(|_| AppError::internal("logos store lock poisoned"))?;
+    store
+        .description_of(channel_id)
+        .map_err(|e| AppError::io(format!("logos app.db: {e}")))
+}
+
+/// Members (account addresses) of a Logos group.
+///
+/// # Errors
+/// `Config` when the client is closed; `Internal` when a lock is poisoned;
+/// `Backend` when the client refuses the query.
+pub fn group_members_blocking(channel_id: &str) -> AppResult<Vec<String>> {
+    let guard = state();
+    let open = require_open(&guard)?;
+    let client = open
+        .client
+        .lock()
+        .map_err(|_| AppError::internal("logos client lock poisoned"))?;
+    let mut members: Vec<String> = client
+        .participants(channel_id)
+        .map_err(|e| AppError::backend(format!("logos participants: {e}")))?
+        .into_iter()
+        .map(|account| account.to_string())
+        .collect();
+    members.sort();
+    Ok(members)
 }
 
 fn require_open(guard: &Option<Open>) -> AppResult<&Open> {

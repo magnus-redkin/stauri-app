@@ -6,9 +6,57 @@
    * state, tombstones excluded. Refreshing happens on entering the section and on
    * `notes-changed`, not by a button.
    */
+  import { onMount } from 'svelte';
   import { i18n } from '$lib/i18n';
   import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
   import { NEW_NOTE, notesState } from '$lib/stores/notesStore.svelte';
+  import { notesLogosAddDevice } from '$lib/notes/api';
+  import { refreshLogosStatus } from '$lib/logos/client';
+  import { formatError } from '$lib/utils/errors';
+
+  /**
+   * Devices panel: the Logos address of this device and a field to add another
+   * device to the Logos notes group. Logos identity is per installation, so a
+   * second device of the same profile has its own address and is added once.
+   */
+  let devicesOpen = $state(false);
+  let logosAddress = $state('');
+  let deviceAddress = $state('');
+  let addingDevice = $state(false);
+  let deviceMessage = $state('');
+  let deviceError = $state('');
+  let addressCopied = $state(false);
+
+  onMount(async () => {
+    logosAddress = (await refreshLogosStatus())?.address ?? '';
+  });
+
+  async function copyAddress() {
+    try {
+      await navigator.clipboard.writeText(logosAddress);
+      addressCopied = true;
+      setTimeout(() => (addressCopied = false), 1500);
+    } catch {
+      // Clipboard unavailable: the address is on screen anyway.
+    }
+  }
+
+  async function addDevice() {
+    const address = deviceAddress.trim();
+    if (!address || addingDevice) return;
+    addingDevice = true;
+    deviceMessage = '';
+    deviceError = '';
+    try {
+      await notesLogosAddDevice(address);
+      deviceAddress = '';
+      deviceMessage = i18n.t('Device added');
+    } catch (e) {
+      deviceError = formatError(e);
+    } finally {
+      addingDevice = false;
+    }
+  }
 
   const visible = $derived(
     notesState.notes
@@ -42,14 +90,68 @@
 <div class="flex flex-col h-full border-r border-border bg-card">
   <div class="p-4 border-b border-border flex justify-between items-center">
     <span class="font-bold text-lg text-primary">{i18n.t('Notes')}</span>
-    <button
-      type="button"
-      onclick={() => (notesState.selectedId = NEW_NOTE)}
-      class="text-xs px-2 py-1 bg-primary text-primary-foreground rounded hover:opacity-90"
-    >
-      {i18n.t('New note')}
-    </button>
+    <div class="flex items-center gap-1">
+      <button
+        type="button"
+        onclick={() => (devicesOpen = !devicesOpen)}
+        class="text-xs px-2 py-1 rounded border border-border hover:bg-secondary"
+        title={i18n.t('Devices')}
+      >
+        {i18n.t('Devices')}
+      </button>
+      <button
+        type="button"
+        onclick={() => (notesState.selectedId = NEW_NOTE)}
+        class="text-xs px-2 py-1 bg-primary text-primary-foreground rounded hover:opacity-90"
+      >
+        {i18n.t('New note')}
+      </button>
+    </div>
   </div>
+
+  {#if devicesOpen}
+    <div class="p-3 border-b border-border space-y-2 text-xs">
+      {#if logosAddress}
+        <p class="text-muted-foreground">{i18n.t('Logos address of this device')}</p>
+        <div class="flex gap-1 items-center">
+          <code class="flex-1 min-w-0 truncate bg-secondary rounded px-2 py-1 font-mono">{logosAddress}</code>
+          <button
+            type="button"
+            onclick={copyAddress}
+            class="h-7 px-2 rounded border border-border hover:bg-secondary shrink-0"
+          >
+            {addressCopied ? i18n.t('Copied') : i18n.t('Copy')}
+          </button>
+        </div>
+        <p class="text-muted-foreground">
+          {i18n.t('Add the other device address to share notes with it.')}
+        </p>
+        <div class="flex gap-1 items-center">
+          <input
+            bind:value={deviceAddress}
+            placeholder={i18n.t('Other device Logos address')}
+            aria-label={i18n.t('Other device Logos address')}
+            class="flex-1 min-w-0 h-7 border border-input rounded px-2 bg-background font-mono"
+          />
+          <button
+            type="button"
+            onclick={addDevice}
+            disabled={addingDevice || !deviceAddress.trim()}
+            class="h-7 px-2 rounded bg-primary text-primary-foreground disabled:opacity-50 shrink-0"
+          >
+            {i18n.t('Add')}
+          </button>
+        </div>
+        {#if deviceError}
+          <p class="text-destructive">{deviceError}</p>
+        {:else if deviceMessage}
+          <p class="text-muted-foreground">{deviceMessage}</p>
+        {/if}
+      {:else}
+        <p class="text-muted-foreground">{i18n.t('The Logos client is not open')}</p>
+      {/if}
+    </div>
+  {/if}
 
   <div class="p-2 border-b border-border">
     <input

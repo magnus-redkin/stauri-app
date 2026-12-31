@@ -328,6 +328,30 @@ impl Store {
         self.write_outbox(&pending)
     }
 
+    /// Puts every record of the log into the outbox, in log order; a record
+    /// already queued is kept once.
+    ///
+    /// # Errors
+    /// `Io` when the log or the outbox cannot be read or written.
+    ///
+    /// # Remarks
+    /// Used when another device joins the notes group: MLS gives a new member
+    /// only the messages sent after it joined, so the whole log is sent again
+    /// and the merge rule makes the repeats harmless for the others.
+    pub fn requeue_all(&self) -> AppResult<()> {
+        let _guard = store_lock();
+        let records = self.records()?;
+        let mut pending = self.read_outbox()?;
+        let mut seen: std::collections::HashSet<(String, u64, String)> =
+            pending.iter().map(identity_of).collect();
+        for record in records {
+            if seen.insert(identity_of(&record)) {
+                pending.push(record);
+            }
+        }
+        self.write_outbox(&pending)
+    }
+
     /// Removes records the channel has accepted, keeping the rest in order.
     ///
     /// # Errors

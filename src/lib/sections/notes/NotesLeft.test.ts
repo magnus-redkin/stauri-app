@@ -1,8 +1,18 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import NotesLeft from './NotesLeft.svelte';
 import { notesState, NEW_NOTE } from '$lib/stores/notesStore.svelte';
+import { refreshLogosStatus } from '$lib/logos/client';
+import { notesLogosAddDevice } from '$lib/notes/api';
+
+vi.mock('$lib/logos/client', () => ({
+  refreshLogosStatus: vi.fn(),
+}));
+vi.mock('$lib/notes/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/notes/api')>();
+  return { ...actual, notesLogosAddDevice: vi.fn() };
+});
 
 describe('NotesLeft', () => {
   beforeEach(() => {
@@ -47,6 +57,34 @@ describe('NotesLeft', () => {
 
     expect(screen.queryByText('milk')).not.toBeInTheDocument();
     expect(screen.getByText('No notes yet')).toBeInTheDocument();
+  });
+
+  it('панель устройств: адрес этого устройства и добавление другого', async () => {
+    vi.mocked(refreshLogosStatus).mockResolvedValue({
+      address: 'ab'.repeat(32),
+      installation: 'inst',
+      preset: 'logos.test',
+      profile_dir: '/tmp',
+    });
+    vi.mocked(notesLogosAddDevice).mockResolvedValue(undefined);
+    render(NotesLeft, { props: {} });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
+    expect(await screen.findByText('ab'.repeat(32))).toBeInTheDocument();
+
+    const field = screen.getByLabelText('Other device Logos address');
+    await fireEvent.input(field, { target: { value: 'cd'.repeat(32) } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await vi.waitFor(() => expect(notesLogosAddDevice).toHaveBeenCalledWith('cd'.repeat(32)));
+    expect(await screen.findByText('Device added')).toBeInTheDocument();
+  });
+
+  it('без открытого клиента Logos панель устройств это сообщает', async () => {
+    vi.mocked(refreshLogosStatus).mockResolvedValue(null);
+    render(NotesLeft, { props: {} });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
+    expect(await screen.findByText('The Logos client is not open')).toBeInTheDocument();
   });
 
   it('выбирает заметку и открывает черновик новой', async () => {

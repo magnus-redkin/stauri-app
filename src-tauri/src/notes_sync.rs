@@ -18,6 +18,11 @@
 //! schedules another pull ([`start_watcher`]). The merge rule lives in
 //! [`crate::notes`], so a re-delivery of the same record — a crash between send
 //! and settle, a retry after a failed send — changes nothing.
+//!
+//! The Logos transport ([`crate::notes_logos`]) carries the same records in a
+//! Logos group named "Notes". During the transition both transports are read on
+//! every pull; writes go to Logos when its client is open and to Status
+//! otherwise, and a Logos send the client refuses falls back to Status.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -328,25 +333,73 @@ pub(crate) async fn flush_store(store: &Store) -> AppResult<usize> {
     if pending.is_empty() {
         return Ok(0);
     }
+    let epoch = crate::session::epoch();
+
+    // The active transport is Logos while its client is open. A refusal there
+    // (a group the client lost after a restart, a node that is not ready) sends
+    // the rest through Status so a note still travels.
+    if crate::notes_logos::available() {
+        let records = pending.clone();
+        let (sent, failure) = tokio::task::spawn_blocking(move || {
+            crate::notes_logos::send_records_blocking(&records)
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("notes: logos flush panicked: {e}")))?;
+        let count = sent.len();
+        if count > 0 {
+            store.settle(&sent)?;
+        }
+        if failure.is_none() {
+            tracing::info!(sent = count, transport = "logos", "notes: flushed");
+            return Ok(count);
+        }
+        let error = failure.unwrap_or_else(|| AppError::internal("notes: logos flush failed"));
+        tracing::warn!(error = %error.message, sent = count, "notes: logos flush failed, trying Status");
+        let rest: Vec<NoteRecord> = pending
+            .into_iter()
+            .filter(|r| !sent.iter().any(|s| same_record(s, r)))
+            .collect();
+        if rest.is_empty() {
+            return Err(error);
+        }
+        return Ok(count + flush_status(store, &rest, epoch).await?);
+    }
+
+    flush_status(store, &pending, epoch).await
+}
+
+/// Whether two records are the same delivery: the triple the merge and the
+/// outbox use.
+fn same_record(a: &NoteRecord, b: &NoteRecord) -> bool {
+    a.id == b.id && a.lamport == b.lamport && a.device == b.device
+}
+
+/// Sends records through the Status transport, oldest first, and settles the
+/// accepted ones.
+///
+/// # Errors
+/// `Backend` when the messenger is not running; `Io` when the outbox cannot be
+/// written; `Internal` when the chain cannot be resolved.
+///
+/// # Remarks
+/// The outbox belongs to the profile that was signed in when the store was
+/// opened. If the session changes mid-flush, the remaining records must not
+/// travel through the new profile's transport: they stay queued for the next
+/// sign-in of their owner (at-least-once; the merge rule makes a repeat
+/// harmless).
+async fn flush_status(store: &Store, records: &[NoteRecord], epoch: u64) -> AppResult<usize> {
     let key = public_key().await?;
     let topic = topic_for(&key);
     let (community, chat) = resolved_transport(&key, &topic).await?;
-
-    // The outbox belongs to the profile that was signed in when the store was
-    // opened. If the session changes mid-flush, the remaining records must not
-    // travel through the new profile's transport: they stay queued for the next
-    // sign-in of their owner (at-least-once; the merge rule makes a repeat
-    // harmless).
-    let epoch = crate::session::epoch();
     let mut sent = Vec::new();
     let mut failure = None;
-    for record in pending {
+    for record in records {
         if crate::session::epoch() != epoch {
             failure = Some(AppError::config("notes: session changed during flush"));
             break;
         }
-        match send_record(&chat, &community, &record).await {
-            Ok(()) => sent.push(record),
+        match send_record(&chat, &community, record).await {
+            Ok(()) => sent.push(record.clone()),
             Err(e) => {
                 failure = Some(e);
                 break;
@@ -357,7 +410,7 @@ pub(crate) async fn flush_store(store: &Store) -> AppResult<usize> {
     if count > 0 {
         store.settle(&sent)?;
     }
-    tracing::info!(sent = count, "notes: flushed");
+    tracing::info!(sent = count, transport = "status", "notes: flushed");
     match failure {
         Some(e) => Err(e),
         None => Ok(count),
@@ -388,20 +441,33 @@ pub async fn pull(store: &Store) -> AppResult<SyncReport> {
     fetch_history(&topic);
     fetch_history(&chat);
     let messages = chat_messages(&chat).await?;
+    let mut incoming = records_in(&messages);
+
+    // The Logos transport is read on every pull while its client is open, so a
+    // record written there on another device shows up next to the Status ones.
+    if crate::notes_logos::available() {
+        match tokio::task::spawn_blocking(crate::notes_logos::records_blocking).await {
+            Ok(Ok(records)) => incoming.extend(records),
+            Ok(Err(e)) => tracing::warn!(error = %e.message, "notes: logos pull failed"),
+            Err(e) => tracing::warn!(error = %e, "notes: logos pull panicked"),
+        }
+    }
+
     if crate::session::epoch() != epoch || !store.is_current() {
         // The history was read for a profile that is no longer signed in; its
         // records must not land in another profile's log.
         return Err(AppError::config("notes: session changed during pull"));
     }
 
-    let known: std::collections::HashSet<(String, u64, String)> = store
+    let mut known: std::collections::HashSet<(String, u64, String)> = store
         .records()?
         .into_iter()
         .map(|r| (r.id, r.lamport, r.device))
         .collect();
-    let fresh: Vec<NoteRecord> = records_in(&messages)
+    // A record may arrive through both transports (or twice from one): keep one.
+    let fresh: Vec<NoteRecord> = incoming
         .into_iter()
-        .filter(|r| !known.contains(&(r.id.clone(), r.lamport, r.device.clone())))
+        .filter(|r| known.insert((r.id.clone(), r.lamport, r.device.clone())))
         .collect();
     let added = fresh.len();
     if added > 0 {
@@ -618,11 +684,62 @@ fn note_signal(raw: &str) {
     }
 }
 
-/// Starts watching status-go signals for messages in the Notes chats.
+/// The (event, channel) of a `chat-changed` payload worth a notes refresh.
+fn logos_signal(payload: &str) -> Option<(String, String)> {
+    let parsed: Value = serde_json::from_str(payload).ok()?;
+    if parsed.get("backend").and_then(Value::as_str) != Some("logos") {
+        return None;
+    }
+    let event = parsed.get("event").and_then(Value::as_str)?;
+    if !matches!(event, "received" | "started" | "members") {
+        return None;
+    }
+    let channel = parsed.get("channel_id").and_then(Value::as_str)?;
+    Some((event.to_string(), channel.to_string()))
+}
+
+/// Handles a `chat-changed` event of the Logos adapter: a message in the notes
+/// group schedules a pull; a membership change sends the whole log again, so a
+/// device that has just joined receives the history (MLS gives a new member
+/// only the messages sent after it joined).
+fn note_logos_signal(payload: &str) {
+    let Some((event, channel)) = logos_signal(payload) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let is_notes = tokio::task::spawn_blocking(move || {
+            crate::chat::logos::group_description_blocking(&channel)
+                .ok()
+                .flatten()
+                .is_some_and(|desc| desc == crate::notes_logos::GROUP_MARKER)
+        })
+        .await
+        .unwrap_or(false);
+        if !is_notes {
+            return;
+        }
+        if event == "members"
+            && let Ok(store) = Store::open()
+        {
+            match store.requeue_all() {
+                Ok(()) => {
+                    if let Err(e) = flush().await {
+                        tracing::warn!(error = %e.message, "notes: requeue flush failed");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e.message, "notes: requeue failed"),
+            }
+        }
+        schedule_refresh();
+    });
+}
+
+/// Starts watching for notes in both transports.
 ///
 /// Called once at application start. A `messages.new` signal for the personal
 /// chat or the notes channel schedules a pull shortly after it, so a record
-/// written on another device shows up without the user doing anything.
+/// written on another device shows up without the user doing anything; a
+/// `chat-changed` event of the Logos adapter does the same for the notes group.
 pub fn start_watcher() {
     let mut rx = crate::core::inprocess::subscribe();
     tauri::async_runtime::spawn(async move {
@@ -634,6 +751,12 @@ pub fn start_watcher() {
             }
         }
     });
+    if let Some(handle) = crate::app_handle() {
+        use tauri::Listener;
+        handle.listen("chat-changed", |event| {
+            note_logos_signal(event.payload());
+        });
+    }
 }
 
 /// The notes of the signed-in profile: every record merged by note id, newest
@@ -698,6 +821,21 @@ pub async fn notes_refresh() -> AppResult<SyncReport> {
         emit_changed();
     }
     Ok(report)
+}
+
+/// Adds another device (its Logos address) to the Logos notes group.
+///
+/// The group is created on the first call. Once the address is added, the
+/// other device reads and writes the same notes with no further steps.
+///
+/// # Errors
+/// `Config` for an address that is not a Logos address or a closed Logos
+/// client; `Backend` when logos-chat refuses the add.
+#[tauri::command]
+pub async fn notes_logos_add_device(address: String) -> AppResult<()> {
+    tokio::task::spawn_blocking(move || crate::notes_logos::add_device_blocking(address))
+        .await
+        .map_err(|e| AppError::internal(format!("notes: logos add device panicked: {e}")))?
 }
 
 /// The notes chats of the signed-in profile, for the chat list to hide.
@@ -770,6 +908,46 @@ mod tests {
         let records = records_in(&messages);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].id, "n1");
+    }
+
+    #[test]
+    fn a_chat_changed_signal_names_the_event_and_the_channel() {
+        let received =
+            json!({"backend": "logos", "event": "received", "channel_id": "c1"}).to_string();
+        assert_eq!(
+            logos_signal(&received),
+            Some(("received".to_string(), "c1".to_string()))
+        );
+        let members =
+            json!({"backend": "logos", "event": "members", "channel_id": "c1"}).to_string();
+        assert_eq!(
+            logos_signal(&members),
+            Some(("members".to_string(), "c1".to_string()))
+        );
+        // Sent and delivered are our own sends: nothing to pull.
+        assert!(
+            logos_signal(
+                &json!({"backend": "logos", "event": "sent", "channel_id": "c1"}).to_string()
+            )
+            .is_none()
+        );
+        assert!(
+            logos_signal(
+                &json!({"backend": "logos", "event": "delivered", "channel_id": "c1"}).to_string()
+            )
+            .is_none()
+        );
+        // Another backend, a missing channel or garbage: ignored.
+        assert!(
+            logos_signal(
+                &json!({"backend": "status", "event": "received", "channel_id": "c1"}).to_string()
+            )
+            .is_none()
+        );
+        assert!(
+            logos_signal(&json!({"backend": "logos", "event": "received"}).to_string()).is_none()
+        );
+        assert!(logos_signal("not json").is_none());
     }
 
     #[test]

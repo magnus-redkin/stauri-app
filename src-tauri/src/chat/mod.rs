@@ -105,6 +105,8 @@ pub async fn messaging_channels() -> AppResult<Vec<Channel>> {
         .await
         .map_err(|e| AppError::internal(format!("logos channels panicked: {e}")))??;
     channels.extend(logos_channels);
+    // The Logos Notes group is a transport, not a conversation the user reads.
+    channels.retain(|c| !crate::notes_logos::is_notes_channel(c));
     Ok(channels)
 }
 
